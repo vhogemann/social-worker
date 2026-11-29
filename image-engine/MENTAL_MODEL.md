@@ -31,15 +31,16 @@ image-engine/
 │   │   └── transform.ts               # POST /transform (Sharp pipeline operations)
 │   ├── services/
 │   │   ├── template.service.ts        # Canvas drawing for backgrounds, shapes, text, and images
-│   │   ├── chart.service.ts           # Chart.js social card chart rendering
-│   │   ├── diagram.service.ts         # beautiful-mermaid SVG rendering + Sharp/Canvas social card framing
-│   │   ├── svg-css-resolver.ts        # Resolves CSS custom properties and color-mix() for librsvg
+│   │   ├── card-layout.service.ts     # Shared social card framing, wrapped headers, and content box calculation
+│   │   ├── chart.service.ts           # Chart.js social card chart rendering with data labels and compact scales
+│   │   ├── diagram.service.ts         # beautiful-mermaid SVG rendering, contrast floors, adaptive layout, Sharp/Canvas framing
+│   │   ├── svg-css-resolver.ts        # Resolves CSS custom properties, color-mix(), font stacks, and thin stroke boosts
 │   │   └── transform.service.ts       # Sharp pipeline execution (resize, crop, format, composite)
 │   └── types/
 │       ├── schema.ts                  # Zod validation schemas for templates and transforms
 │       ├── chart.ts                   # Zod schemas for statistical chart rendering
 │       └── diagram.ts                 # Zod schemas for Mermaid diagram rendering
-└── tests/                             # Vitest unit & integration tests (31 tests in 6 files)
+└── tests/                             # Vitest unit & integration tests (52 tests in 7 files)
 ```
 
 ## Core Pipelines
@@ -58,6 +59,14 @@ Renders declarative JSON layer trees onto a Skia canvas:
 
 Processes input images through Sharp libvips operations:
 - Operations include: resize (width, height, fit, position), crop, format conversion, and watermark compositing.
+
+### 3. Statistical Charts (`POST /render/chart`)
+
+Renders Chart.js v4 social cards (`bar`, `horizontal_bar`, `line`, `area`, `doughnut`, `pie`) using `@napi-rs/canvas` and shared `drawSocialCard` headers with compact number formatting, wrapped category ticks, WCAG-checked slice/bar direct value labels, smart legend placement, and optional transparent `cardStyle: false` mode.
+
+### 4. Mermaid Diagrams (`POST /render/diagram`)
+
+Renders Mermaid diagrams (`flowchart`, `sequenceDiagram`, `stateDiagram-v2`, `classDiagram`, `erDiagram`) via `beautiful-mermaid` + `svg-css-resolver` + Sharp SVG rasterization into `16:9` / `1:1` / `4:5` (or `auto`) social cards, enforcing WCAG contrast floors across all 17 themes, two-pass compact layout when downscaled, and bundled `Inter` / `JetBrains Mono` system fonts via fontconfig.
 
 ## API Contracts
 
@@ -101,8 +110,11 @@ Response: Binary image stream (`Content-Type: image/png`).
 Tests run via Docker Compose with the `tooling` profile:
 
 ```bash
-# Run full Vitest suite (14 tests in 3 files)
+# Run full Vitest suite (52 tests in 7 files)
 docker compose --profile tooling run --rm image-engine-test
+
+# Typecheck + build
+docker compose --profile tooling run --rm image-engine-test "npm run build && npm test"
 
 # Run single test file
 docker compose --profile tooling run --rm image-engine-test "npx vitest run tests/render.test.ts"

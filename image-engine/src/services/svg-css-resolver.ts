@@ -266,7 +266,43 @@ export function resolveSvgCssVariables(svg: string): string {
 
   processed = resolveExpression(processed, vars);
 
-  processed = processed.replace(/font-family:\s*['"]?Inter['"]?[^;"}]*/gi, "font-family: 'Inter', 'DejaVu Sans', 'Noto Sans', sans-serif");
+  processed = processed.replace(
+    /font-family:\s*['"]?Inter['"]?[^;"}]*/gi,
+    "font-family: 'Inter', 'Noto Sans', 'DejaVu Sans', sans-serif"
+  );
+
+  processed = processed.replace(
+    /font-family:\s*(?:['"]?JetBrains Mono['"]?|ui-monospace)[^;"}]*/gi,
+    "font-family: 'JetBrains Mono', 'DejaVu Sans Mono', monospace"
+  );
 
   return processed;
+}
+
+export function boostThinStrokes(svg: string, scale: number): string {
+  if (scale >= 0.95) {
+    return svg;
+  }
+
+  const factor = Math.min(1.6, 1 / Math.max(0.6, scale));
+
+  const boostValue = (rawVal: string): number | null => {
+    const val = Number(rawVal);
+    if (!Number.isFinite(val) || val <= 0 || val >= 1.35) {
+      return null;
+    }
+    return Math.min(1.8, Number((val * factor).toFixed(2)));
+  };
+
+  let out = svg.replace(/stroke-width="([\d.]+)"/gi, (match, num) => {
+    const next = boostValue(num);
+    return next === null ? match : `stroke-width="${next}"`;
+  });
+
+  out = out.replace(/stroke-width:\s*([\d.]+)(px)?/gi, (match, num, unit) => {
+    const next = boostValue(num);
+    return next === null ? match : `stroke-width: ${next}${unit ?? ''}`;
+  });
+
+  return out;
 }

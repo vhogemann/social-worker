@@ -26,8 +26,8 @@ export const DiagramAspectRatioSchema = z.enum(['auto', '16:9', '1:1', '4:5']);
 
 export const DiagramRenderSchema = z.object({
   code: z.string().min(1).max(20000),
-  title: z.string().max(120).optional(),
-  subtitle: z.string().max(200).optional(),
+  title: z.string().max(120).nullish(),
+  subtitle: z.string().max(200).nullish(),
   theme: DiagramThemeSchema.default('dark'),
   aspectRatio: DiagramAspectRatioSchema.default('auto'),
   cardStyle: z.boolean().default(true),

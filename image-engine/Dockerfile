@@ -15,6 +15,9 @@ RUN --mount=type=cache,id=npm-img,target=/root/.npm \
     npm ci --omit=dev
 COPY --from=builder /app/dist ./dist
 COPY assets/ ./assets/
+RUN mkdir -p /usr/local/share/fonts/custom \
+    && cp /app/assets/fonts/*.ttf /usr/local/share/fonts/custom/ \
+    && fc-cache -f
 
 EXPOSE 8000
 CMD ["node", "dist/index.js"]
