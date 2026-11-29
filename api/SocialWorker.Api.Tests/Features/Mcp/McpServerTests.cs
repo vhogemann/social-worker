@@ -9,6 +9,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using SocialWorker.Api.Data;
 using SocialWorker.Api.Data.Entities;
+using SocialWorker.Api.Features.BackgroundTasks.Models;
 using SocialWorker.Api.Features.Charts.Services;
 using SocialWorker.Api.Features.Drafts;
 using SocialWorker.Api.Features.Feeds;
@@ -1246,7 +1247,7 @@ public sealed class McpServerTests : SqliteTestBase
         var json = JsonSerializer.Serialize(response.Result);
         using var doc = JsonDocument.Parse(json);
         var tools = doc.RootElement.GetProperty("tools").EnumerateArray().ToList();
-        Assert.Equal(79, tools.Count);
+        Assert.Equal(81, tools.Count);
 
         var toolNames = tools.Select(t => t.GetProperty("name").GetString()!).ToHashSet();
         Assert.Contains("tag_entity", toolNames);
@@ -1259,6 +1260,8 @@ public sealed class McpServerTests : SqliteTestBase
         Assert.Contains("get_template", toolNames);
         Assert.Contains("preview_template", toolNames);
         Assert.Contains("create_template", toolNames);
+        Assert.Contains("update_template", toolNames);
+        Assert.Contains("delete_template", toolNames);
         Assert.Contains("generate_template", toolNames);
         Assert.Contains("generate_image", toolNames);
         Assert.Contains("render_template", toolNames);
@@ -1530,6 +1533,189 @@ public sealed class McpServerTests : SqliteTestBase
         Assert.False(previewResult.IsError);
         Assert.Equal(2, previewResult.Content.Count);
         Assert.Equal("image", previewResult.Content[1].Type);
+    }
+
+    [Fact]
+    public async Task UpdateTemplate_ByIdAndName_ValidatesSchemaAndUpdatesInPlace()
+    {
+        var (server, user, db) = CreateTestServer();
+
+        var createArgs = JsonDocument.Parse("""
+        {
+            "name": "create_template",
+            "arguments": {
+                "name": "Original Card",
+                "description": "Original description",
+                "width": 1080,
+                "height": 1080,
+                "schema": "{\"name\":\"Original Card\",\"width\":1080,\"height\":1080,\"slots\":[],\"layers\":[]}"
+            }
+        }
+        """).RootElement;
+        var createResp = await server.HandleRequestAsync(new McpRequest("2.0", 63, "tools/call", createArgs), user.Id, CancellationToken.None);
+        var createResult = Assert.IsType<McpToolCallResult>(createResp!.Result);
+        Assert.False(createResult.IsError);
+        using var createDoc = JsonDocument.Parse(createResult.Content[0].Text);
+        var templateId = createDoc.RootElement.GetProperty("templateId").GetString()!;
+
+        var updateByIdArgs = JsonDocument.Parse($$"""
+        {
+            "name": "update_template",
+            "arguments": {
+                "templateId": "{{templateId}}",
+                "name": "Updated Card",
+                "description": "Updated description",
+                "width": 1200,
+                "height": 630,
+                "schema": "{\"name\":\"Updated Card\",\"width\":1200,\"height\":630,\"slots\":[{\"name\":\"headline\",\"type\":\"text\"}],\"layers\":[]}"
+            }
+        }
+        """).RootElement;
+        var updateByIdResp = await server.HandleRequestAsync(new McpRequest("2.0", 64, "tools/call", updateByIdArgs), user.Id, CancellationToken.None);
+        var updateByIdResult = Assert.IsType<McpToolCallResult>(updateByIdResp!.Result);
+        Assert.False(updateByIdResult.IsError);
+        using var updateDoc = JsonDocument.Parse(updateByIdResult.Content[0].Text);
+        Assert.True(updateDoc.RootElement.GetProperty("success").GetBoolean());
+        Assert.Equal(templateId, updateDoc.RootElement.GetProperty("templateId").GetString());
+        Assert.Equal("Updated Card", updateDoc.RootElement.GetProperty("name").GetString());
+        Assert.Equal(1200, updateDoc.RootElement.GetProperty("width").GetInt32());
+        Assert.Equal(630, updateDoc.RootElement.GetProperty("height").GetInt32());
+
+        var updateByNameArgs = JsonDocument.Parse("""
+        {
+            "name": "update_template",
+            "arguments": {
+                "templateId": "Updated Card",
+                "description": "Partial description update"
+            }
+        }
+        """).RootElement;
+        var updateByNameResp = await server.HandleRequestAsync(new McpRequest("2.0", 65, "tools/call", updateByNameArgs), user.Id, CancellationToken.None);
+        var updateByNameResult = Assert.IsType<McpToolCallResult>(updateByNameResp!.Result);
+        Assert.False(updateByNameResult.IsError);
+
+        var getArgs = JsonDocument.Parse($$"""
+        {
+            "name": "get_template",
+            "arguments": { "templateId": "{{templateId}}" }
+        }
+        """).RootElement;
+        var getResp = await server.HandleRequestAsync(new McpRequest("2.0", 66, "tools/call", getArgs), user.Id, CancellationToken.None);
+        var getResult = Assert.IsType<McpToolCallResult>(getResp!.Result);
+        Assert.False(getResult.IsError);
+        using var getDoc = JsonDocument.Parse(getResult.Content[0].Text);
+        Assert.Equal("Updated Card", getDoc.RootElement.GetProperty("name").GetString());
+        Assert.Equal("Partial description update", getDoc.RootElement.GetProperty("description").GetString());
+        Assert.Equal(1200, getDoc.RootElement.GetProperty("width").GetInt32());
+        Assert.Equal(630, getDoc.RootElement.GetProperty("height").GetInt32());
+        Assert.Contains("headline", getDoc.RootElement.GetProperty("schema").GetString()!);
+
+        var invalidSchemaArgs = JsonDocument.Parse($$"""
+        {
+            "name": "update_template",
+            "arguments": {
+                "templateId": "{{templateId}}",
+                "schema": "{not-json"
+            }
+        }
+        """).RootElement;
+        var invalidSchemaResp = await server.HandleRequestAsync(new McpRequest("2.0", 67, "tools/call", invalidSchemaArgs), user.Id, CancellationToken.None);
+        var invalidSchemaResult = Assert.IsType<McpToolCallResult>(invalidSchemaResp!.Result);
+        Assert.True(invalidSchemaResult.IsError);
+
+        var reloaded = await db.Templates.AsNoTracking().FirstAsync(t => t.Id == Guid.Parse(templateId));
+        Assert.Contains("headline", reloaded.Schema);
+
+        var otherUser = new AppUser { Id = Guid.NewGuid(), Username = "other-template-user", Email = "other-t@example.com", PasswordHash = "hash" };
+        db.Users.Add(otherUser);
+        var otherTemplate = Template.Create(otherUser.Id, "Other User Card", "Desc", 1080, 1080, "{\"slots\":[]}");
+        db.Templates.Add(otherTemplate);
+        await db.SaveChangesAsync();
+
+        var unauthorizedArgs = JsonDocument.Parse($$"""
+        {
+            "name": "update_template",
+            "arguments": {
+                "templateId": "{{otherTemplate.Id}}",
+                "description": "Hijacked"
+            }
+        }
+        """).RootElement;
+        var unauthorizedResp = await server.HandleRequestAsync(new McpRequest("2.0", 68, "tools/call", unauthorizedArgs), user.Id, CancellationToken.None);
+        var unauthorizedResult = Assert.IsType<McpToolCallResult>(unauthorizedResp!.Result);
+        Assert.True(unauthorizedResult.IsError);
+
+        var missingArgs = JsonDocument.Parse($$"""
+        {
+            "name": "update_template",
+            "arguments": {
+                "templateId": "{{Guid.NewGuid()}}",
+                "description": "Missing"
+            }
+        }
+        """).RootElement;
+        var missingResp = await server.HandleRequestAsync(new McpRequest("2.0", 69, "tools/call", missingArgs), user.Id, CancellationToken.None);
+        var missingResult = Assert.IsType<McpToolCallResult>(missingResp!.Result);
+        Assert.True(missingResult.IsError);
+    }
+
+    [Fact]
+    public async Task DeleteTemplate_ByIdAndName_RemovesTemplateAndEnforcesOwnership()
+    {
+        var (server, user, db) = CreateTestServer();
+
+        var t1 = Template.Create(user.Id, "Temp One", "Desc 1", 1080, 1080, "{\"slots\":[]}");
+        var t2 = Template.Create(user.Id, "Temp Two", "Desc 2", 1080, 1080, "{\"slots\":[]}");
+        var otherUser = new AppUser { Id = Guid.NewGuid(), Username = "other-del-user", Email = "other-d@example.com", PasswordHash = "hash" };
+        var otherTemplate = Template.Create(otherUser.Id, "Protected Card", "Desc", 1080, 1080, "{\"slots\":[]}");
+        db.Users.Add(otherUser);
+        db.Templates.AddRange(t1, t2, otherTemplate);
+        await db.SaveChangesAsync();
+
+        var deleteByIdArgs = JsonDocument.Parse($$"""
+        {
+            "name": "delete_template",
+            "arguments": { "templateId": "{{t1.Id}}" }
+        }
+        """).RootElement;
+        var deleteByIdResp = await server.HandleRequestAsync(new McpRequest("2.0", 70, "tools/call", deleteByIdArgs), user.Id, CancellationToken.None);
+        var deleteByIdResult = Assert.IsType<McpToolCallResult>(deleteByIdResp!.Result);
+        Assert.False(deleteByIdResult.IsError);
+
+        var deleteByNameArgs = JsonDocument.Parse("""
+        {
+            "name": "delete_template",
+            "arguments": { "templateId": "Temp Two" }
+        }
+        """).RootElement;
+        var deleteByNameResp = await server.HandleRequestAsync(new McpRequest("2.0", 71, "tools/call", deleteByNameArgs), user.Id, CancellationToken.None);
+        var deleteByNameResult = Assert.IsType<McpToolCallResult>(deleteByNameResp!.Result);
+        Assert.False(deleteByNameResult.IsError);
+
+        var getDeletedResp = await server.HandleRequestAsync(new McpRequest("2.0", 72, "tools/call", JsonDocument.Parse($$"""
+        {
+            "name": "get_template",
+            "arguments": { "templateId": "{{t1.Id}}" }
+        }
+        """).RootElement), user.Id, CancellationToken.None);
+        Assert.True(Assert.IsType<McpToolCallResult>(getDeletedResp!.Result).IsError);
+
+        var getDeleted2Resp = await server.HandleRequestAsync(new McpRequest("2.0", 73, "tools/call", JsonDocument.Parse($$"""
+        {
+            "name": "get_template",
+            "arguments": { "templateId": "{{t2.Id}}" }
+        }
+        """).RootElement), user.Id, CancellationToken.None);
+        Assert.True(Assert.IsType<McpToolCallResult>(getDeleted2Resp!.Result).IsError);
+
+        var unauthorizedDeleteResp = await server.HandleRequestAsync(new McpRequest("2.0", 74, "tools/call", JsonDocument.Parse($$"""
+        {
+            "name": "delete_template",
+            "arguments": { "templateId": "{{otherTemplate.Id}}" }
+        }
+        """).RootElement), user.Id, CancellationToken.None);
+        Assert.True(Assert.IsType<McpToolCallResult>(unauthorizedDeleteResp!.Result).IsError);
+        Assert.NotNull(await db.Templates.AsNoTracking().FirstOrDefaultAsync(t => t.Id == otherTemplate.Id));
     }
 
     [Fact]
@@ -2499,15 +2685,16 @@ public sealed class McpServerTests : SqliteTestBase
     }
 
     [Fact]
-    public async Task Tools_PublishThread_ReturnsStructuredJsonWithPostsAndUrls()
+    public async Task HandleRequest_ToolsCall_PublishThread_MetaThreads_UsesAliasAndEnqueuesAsync()
     {
         var stubPublisher = new ConfigurableStubPublisher("MetaThreads", new List<PublishedPost>
         {
             new() { SegmentIndex = 0, RemoteId = "remote-1234", Url = "https://www.threads.net/@tester/post/1234" }
         });
         var publisherResolver = new ConfigurablePublisherResolver(stubPublisher);
+        var customQueue = new TestBackgroundTaskQueue();
 
-        var (server, user, db) = CreateTestServer(customPublisherResolver: publisherResolver);
+        var (server, user, db) = CreateTestServer(customQueue: customQueue, customPublisherResolver: publisherResolver);
         var account = new Account { Id = Guid.NewGuid(), UserId = user.Id, Platform = "MetaThreads", Handle = "tester" };
         var draft = Draft.Create(user.Id, "Threads Publish Draft", "Hello Threads", SocialPlatform.MetaThreads);
         var thread = new PlatformThread { Id = Guid.NewGuid(), DraftId = draft.Id, Platform = "MetaThreads", Content = "Hello Threads" };
@@ -2535,11 +2722,276 @@ public sealed class McpServerTests : SqliteTestBase
 
         var doc = JsonDocument.Parse(result.Content[0].Text);
         Assert.True(doc.RootElement.GetProperty("success").GetBoolean());
+        Assert.Equal("publishing", doc.RootElement.GetProperty("status").GetString());
+        Assert.False(doc.RootElement.GetProperty("deduplicated").GetBoolean());
+        var taskIds = doc.RootElement.GetProperty("taskIds").EnumerateArray().ToList();
+        Assert.Single(taskIds);
+
+        var enqueued = Assert.Single(customQueue.EnqueuedTasks, t => t.TaskType == "publish-thread");
+        Assert.Equal($"publish-thread:{thread.Id}", enqueued.DeduplicationKey);
+        Assert.Contains("\"Platform\":\"MetaThreads\"", enqueued.PayloadJson);
+    }
+
+    [Fact]
+    public async Task HandleRequest_ToolsList_PublishThreadSchema_IsStrictlyAsyncAndListsPlatforms()
+    {
+        var (server, user, _) = CreateTestServer();
+        var request = new McpRequest("2.0", 2, "tools/list", null);
+
+        var response = await server.HandleRequestAsync(request, user.Id, CancellationToken.None);
+        Assert.NotNull(response);
+        var json = JsonSerializer.Serialize(response!.Result);
+        using var doc = JsonDocument.Parse(json);
+        var tools = doc.RootElement.GetProperty("tools").EnumerateArray();
+        var publishTool = tools.First(t => t.GetProperty("name").GetString() == "publish_thread");
+        var properties = publishTool.GetProperty("inputSchema").GetProperty("properties");
+
+        Assert.False(properties.TryGetProperty("waitForCompletion", out _));
+        var description = publishTool.GetProperty("description").GetString() ?? "";
+        Assert.Contains("Instagram", description);
+        Assert.Contains("Mastodon", description);
+        Assert.Contains("GitHubBlog", description);
+    }
+
+    [Fact]
+    public async Task HandleRequest_ToolsCall_PublishThread_RetryWhileInProgress_IsIdempotentAndReturnsExistingTaskId()
+    {
+        var customQueue = new TestBackgroundTaskQueue();
+        var (server, user, db) = CreateTestServer(customQueue: customQueue);
+        var account = new Account { Id = Guid.NewGuid(), UserId = user.Id, Platform = "MetaThreads", Handle = "tester" };
+        var draft = Draft.Create(user.Id, "Threads Retry Draft", "Hello Threads", SocialPlatform.MetaThreads);
+        var thread = new PlatformThread { Id = Guid.NewGuid(), DraftId = draft.Id, Platform = "MetaThreads", Content = "Hello Threads" };
+        draft.Threads.Add(thread);
+        db.Accounts.Add(account);
+        db.Drafts.Add(draft);
+        await db.SaveChangesAsync();
+
+        var firstReq = new McpRequest("2.0", 85, "tools/call", JsonDocument.Parse($$"""
+        {
+            "name": "publish_thread",
+            "arguments": {
+                "draftId": "{{draft.Id}}",
+                "platform": "Threads",
+                "confirm": true
+            }
+        }
+        """).RootElement);
+
+        var firstResp = await server.HandleRequestAsync(firstReq, user.Id, CancellationToken.None);
+        var firstResult = Assert.IsType<McpToolCallResult>(firstResp!.Result);
+        Assert.False(firstResult.IsError);
+        var firstDoc = JsonDocument.Parse(firstResult.Content[0].Text);
+        Assert.Equal("publishing", firstDoc.RootElement.GetProperty("status").GetString());
+        Assert.False(firstDoc.RootElement.GetProperty("deduplicated").GetBoolean());
+        var firstTaskId = firstDoc.RootElement.GetProperty("taskIds")[0].GetGuid();
+
+        var pendingTask = BackgroundTask.Create(
+            "publish-thread",
+            new { DraftId = draft.Id, ThreadId = thread.Id, UserId = user.Id, Platform = "MetaThreads", AccountId = account.Id },
+            EnqueueTaskOptions.WithDeduplication($"publish-thread:{thread.Id}"));
+        pendingTask.Id = firstTaskId;
+        db.BackgroundTasks.Add(pendingTask);
+        await db.SaveChangesAsync();
+
+        var secondReq = new McpRequest("2.0", 86, "tools/call", JsonDocument.Parse($$"""
+        {
+            "name": "publish_thread",
+            "arguments": {
+                "draftId": "{{draft.Id}}",
+                "platform": "Threads",
+                "confirm": true
+            }
+        }
+        """).RootElement);
+
+        var secondResp = await server.HandleRequestAsync(secondReq, user.Id, CancellationToken.None);
+        var secondResult = Assert.IsType<McpToolCallResult>(secondResp!.Result);
+        Assert.False(secondResult.IsError);
+        var secondDoc = JsonDocument.Parse(secondResult.Content[0].Text);
+        Assert.True(secondDoc.RootElement.GetProperty("success").GetBoolean());
+        Assert.Equal("publishing", secondDoc.RootElement.GetProperty("status").GetString());
+        Assert.True(secondDoc.RootElement.GetProperty("deduplicated").GetBoolean());
+        Assert.Equal(firstTaskId, secondDoc.RootElement.GetProperty("taskIds")[0].GetGuid());
+        Assert.Single(customQueue.EnqueuedTasks);
+
+        pendingTask.MarkRunning("worker-1", TimeSpan.FromMinutes(10));
+        await db.SaveChangesAsync();
+
+        var thirdResp = await server.HandleRequestAsync(secondReq, user.Id, CancellationToken.None);
+        var thirdResult = Assert.IsType<McpToolCallResult>(thirdResp!.Result);
+        Assert.False(thirdResult.IsError);
+        var thirdDoc = JsonDocument.Parse(thirdResult.Content[0].Text);
+        Assert.True(thirdDoc.RootElement.GetProperty("success").GetBoolean());
+        Assert.Equal("publishing", thirdDoc.RootElement.GetProperty("status").GetString());
+        Assert.True(thirdDoc.RootElement.GetProperty("deduplicated").GetBoolean());
+        Assert.Equal(firstTaskId, thirdDoc.RootElement.GetProperty("taskIds")[0].GetGuid());
+        Assert.Single(customQueue.EnqueuedTasks);
+    }
+
+    [Fact]
+    public async Task HandleRequest_ToolsCall_PublishThread_AlreadySent_ReturnsExistingPostsAndUrlsIdempotently()
+    {
+        var customQueue = new TestBackgroundTaskQueue();
+        var (server, user, db) = CreateTestServer(customQueue: customQueue);
+        var account = new Account { Id = Guid.NewGuid(), UserId = user.Id, Platform = "MetaThreads", Handle = "tester" };
+        var draft = Draft.Create(user.Id, "Already Sent Draft", "Hello Threads", SocialPlatform.MetaThreads);
+        var thread = new PlatformThread
+        {
+            Id = Guid.NewGuid(),
+            DraftId = draft.Id,
+            AccountId = account.Id,
+            Platform = "MetaThreads",
+            Content = "Hello Threads",
+            Stage = PlatformThreadStage.Sent
+        };
+        var post = Post.CreateInternal(
+            draft.Id,
+            thread.Id,
+            user.Id,
+            0,
+            "MetaThreads",
+            "remote-99",
+            null,
+            "Hello Threads",
+            "https://www.threads.net/@tester/post/remote-99",
+            "tester");
+        draft.Threads.Add(thread);
+        db.Accounts.Add(account);
+        db.Drafts.Add(draft);
+        db.Posts.Add(post);
+        await db.SaveChangesAsync();
+
+        var req = new McpRequest("2.0", 87, "tools/call", JsonDocument.Parse($$"""
+        {
+            "name": "publish_thread",
+            "arguments": {
+                "draftId": "{{draft.Id}}",
+                "platform": "Threads",
+                "confirm": true
+            }
+        }
+        """).RootElement);
+
+        var resp = await server.HandleRequestAsync(req, user.Id, CancellationToken.None);
+        var result = Assert.IsType<McpToolCallResult>(resp!.Result);
+        Assert.False(result.IsError);
+        var doc = JsonDocument.Parse(result.Content[0].Text);
+        Assert.True(doc.RootElement.GetProperty("success").GetBoolean());
+        Assert.Equal("already_published", doc.RootElement.GetProperty("status").GetString());
+        Assert.True(doc.RootElement.GetProperty("deduplicated").GetBoolean());
         var urls = doc.RootElement.GetProperty("publishedUrls").EnumerateArray().Select(u => u.GetString()).ToList();
-        Assert.Contains("https://www.threads.net/@tester/post/1234", urls);
+        Assert.Contains("https://www.threads.net/@tester/post/remote-99", urls);
         var posts = doc.RootElement.GetProperty("posts").EnumerateArray().ToList();
         Assert.Single(posts);
-        Assert.Equal("remote-1234", posts[0].GetProperty("remoteId").GetString());
+        Assert.Equal("remote-99", posts[0].GetProperty("remoteId").GetString());
+        Assert.Empty(customQueue.EnqueuedTasks);
+    }
+
+    [Fact]
+    public async Task HandleRequest_ToolsCall_PublishThread_MultiPlatform_MixedSentAndDraft_PublishesOnlyUnsent()
+    {
+        var customQueue = new TestBackgroundTaskQueue();
+        var (server, user, db) = CreateTestServer(customQueue: customQueue);
+        var bskyAccount = new Account { Id = Guid.NewGuid(), UserId = user.Id, Platform = "Bluesky", Handle = "tester.bsky.social" };
+        var threadsAccount = new Account { Id = Guid.NewGuid(), UserId = user.Id, Platform = "MetaThreads", Handle = "tester" };
+        var draft = Draft.Create(user.Id, "Multi Draft", "Cross-platform post", SocialPlatform.Bluesky);
+        var bskyThread = new PlatformThread
+        {
+            Id = Guid.NewGuid(),
+            DraftId = draft.Id,
+            AccountId = bskyAccount.Id,
+            Platform = "Bluesky",
+            Content = "Cross-platform post",
+            Stage = PlatformThreadStage.Sent
+        };
+        var threadsThread = new PlatformThread
+        {
+            Id = Guid.NewGuid(),
+            DraftId = draft.Id,
+            AccountId = threadsAccount.Id,
+            Platform = "MetaThreads",
+            Content = "Cross-platform post",
+            Stage = PlatformThreadStage.Draft
+        };
+        var bskyPost = Post.CreateInternal(
+            draft.Id,
+            bskyThread.Id,
+            user.Id,
+            0,
+            "Bluesky",
+            "at://did:plc:1/app.bsky.feed.post/1",
+            "cid-1",
+            "Cross-platform post",
+            "https://bsky.app/profile/tester.bsky.social/post/1",
+            "tester.bsky.social");
+        draft.Threads.Add(bskyThread);
+        draft.Threads.Add(threadsThread);
+        db.Accounts.AddRange(bskyAccount, threadsAccount);
+        db.Drafts.Add(draft);
+        db.Posts.Add(bskyPost);
+        await db.SaveChangesAsync();
+
+        var req = new McpRequest("2.0", 88, "tools/call", JsonDocument.Parse($$"""
+        {
+            "name": "publish_thread",
+            "arguments": {
+                "draftId": "{{draft.Id}}",
+                "platforms": ["Bluesky", "Threads"],
+                "confirm": true
+            }
+        }
+        """).RootElement);
+
+        var resp = await server.HandleRequestAsync(req, user.Id, CancellationToken.None);
+        var result = Assert.IsType<McpToolCallResult>(resp!.Result);
+        Assert.False(result.IsError);
+        var doc = JsonDocument.Parse(result.Content[0].Text);
+        Assert.True(doc.RootElement.GetProperty("success").GetBoolean());
+        Assert.Equal("publishing", doc.RootElement.GetProperty("status").GetString());
+        Assert.Single(doc.RootElement.GetProperty("taskIds").EnumerateArray());
+        var urls = doc.RootElement.GetProperty("publishedUrls").EnumerateArray().Select(u => u.GetString()).ToList();
+        Assert.Contains("https://bsky.app/profile/tester.bsky.social/post/1", urls);
+        var results = doc.RootElement.GetProperty("results").EnumerateArray().ToList();
+        Assert.Equal(2, results.Count);
+        Assert.Contains(results, r => r.GetProperty("platform").GetString() == "Bluesky" && r.GetProperty("status").GetString() == "already_published");
+        Assert.Contains(results, r => r.GetProperty("platform").GetString() == "Threads" && r.GetProperty("status").GetString() == "publishing");
+        var enqueued = Assert.Single(customQueue.EnqueuedTasks);
+        Assert.Equal($"publish-thread:{threadsThread.Id}", enqueued.DeduplicationKey);
+    }
+
+    [Fact]
+    public async Task HandleRequest_ToolsCall_GetDraft_FailedScheduledThreadWithoutActiveTask_ReportsFailedStatus()
+    {
+        var (server, user, db) = CreateTestServer();
+        var draft = Draft.Create(user.Id, "Failed Scheduled Draft", "Hello", SocialPlatform.MetaThreads);
+        var thread = new PlatformThread
+        {
+            Id = Guid.NewGuid(),
+            DraftId = draft.Id,
+            Platform = "MetaThreads",
+            Content = "Hello",
+            Stage = PlatformThreadStage.Scheduled,
+            LastPublishError = "Threads container timed out"
+        };
+        draft.Threads.Add(thread);
+        db.Drafts.Add(draft);
+        await db.SaveChangesAsync();
+
+        var req = new McpRequest("2.0", 89, "tools/call", JsonDocument.Parse($$"""
+        {
+            "name": "get_draft",
+            "arguments": {
+                "draftId": "{{draft.Id}}"
+            }
+        }
+        """).RootElement);
+
+        var resp = await server.HandleRequestAsync(req, user.Id, CancellationToken.None);
+        var result = Assert.IsType<McpToolCallResult>(resp!.Result);
+        Assert.False(result.IsError);
+        var doc = JsonDocument.Parse(result.Content[0].Text);
+        Assert.Equal("failed", doc.RootElement.GetProperty("publishingStatus").GetString());
+        Assert.Equal("Threads container timed out", doc.RootElement.GetProperty("lastPublishError").GetString());
     }
 
     [Fact]

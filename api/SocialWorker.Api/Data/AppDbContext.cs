@@ -388,6 +388,9 @@ public class AppDbContext : DbContext
             e.HasIndex(x => x.LockedUntil);
             e.HasIndex(x => new { x.TaskType, x.CreatedAt });
             e.HasIndex(x => x.DeduplicationKey);
+            e.HasIndex(x => x.DeduplicationKey, "IX_BackgroundTasks_Active_DeduplicationKey")
+                .HasFilter("\"DeduplicationKey\" IS NOT NULL AND \"Status\" IN (0, 1)")
+                .IsUnique();
         });
 
         modelBuilder.Entity<ApiKey>(e =>

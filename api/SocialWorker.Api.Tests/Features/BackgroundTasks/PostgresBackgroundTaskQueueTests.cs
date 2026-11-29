@@ -60,6 +60,62 @@ public sealed class PostgresBackgroundTaskQueueTests : SqliteTestBase
     }
 
     [Fact]
+    public async Task EnqueueAsync_WithDeduplicationKey_DoesNotDuplicateRunningTask_AndAllowsAfterCompletionOrFailure()
+    {
+        using var db = CreateDbContext();
+        var queue = CreateQueue();
+
+        var options = EnqueueTaskOptions.WithDeduplication("dedup-lifecycle-1");
+        var id1 = await queue.EnqueueAsync("sample-task", new SamplePayload("Item", 1), options);
+
+        var claimed = await queue.DequeueNextAsync("worker-1", TimeSpan.FromMinutes(5));
+        Assert.NotNull(claimed);
+        Assert.Equal(BackgroundTaskStatus.Running, claimed!.Status);
+
+        var idWhileRunning = await queue.EnqueueAsync("sample-task", new SamplePayload("Item", 2), options);
+        Assert.Equal(id1, idWhileRunning);
+
+        await queue.MarkCompletedAsync(id1);
+
+        var idAfterCompleted = await queue.EnqueueAsync("sample-task", new SamplePayload("Item", 3), options);
+        Assert.NotEqual(id1, idAfterCompleted);
+
+        await queue.MarkFailedAsync(idAfterCompleted, "boom");
+
+        var idAfterFailed = await queue.EnqueueAsync("sample-task", new SamplePayload("Item", 4), options);
+        Assert.NotEqual(idAfterCompleted, idAfterFailed);
+
+        var totalCount = await db.BackgroundTasks.CountAsync(t => t.DeduplicationKey == "dedup-lifecycle-1");
+        Assert.Equal(3, totalCount);
+    }
+
+    [Fact]
+    public async Task BackgroundTasks_PartialUniqueIndex_RejectsDuplicateActiveDeduplicationKeys_AllowsCompleted()
+    {
+        using var db = CreateDbContext();
+
+        var task1 = BackgroundTask.Create("sample-task", new SamplePayload("First", 1), EnqueueTaskOptions.WithDeduplication("unique-active-key"));
+        var task2 = BackgroundTask.Create("sample-task", new SamplePayload("Second", 2), EnqueueTaskOptions.WithDeduplication("unique-active-key"));
+
+        db.BackgroundTasks.Add(task1);
+        await db.SaveChangesAsync();
+
+        db.BackgroundTasks.Add(task2);
+        await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+
+        db.Entry(task2).State = EntityState.Detached;
+        task1.MarkCompleted();
+        await db.SaveChangesAsync();
+
+        var task3 = BackgroundTask.Create("sample-task", new SamplePayload("Third", 3), EnqueueTaskOptions.WithDeduplication("unique-active-key"));
+        db.BackgroundTasks.Add(task3);
+        await db.SaveChangesAsync();
+
+        var count = await db.BackgroundTasks.CountAsync(t => t.DeduplicationKey == "unique-active-key");
+        Assert.Equal(2, count);
+    }
+
+    [Fact]
     public async Task DequeueNextAsync_ClaimsAndLocksPendingTask()
     {
         using var db = CreateDbContext();

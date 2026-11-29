@@ -29,7 +29,7 @@ api/
 │   │   └── Migrations/                # Version-controlled EF Core SQL migrations
 │   ├── Features/                      # Vertical slice feature folders
 │   └── Infrastructure/                # Cross-cutting concerns (Auth, Llm, Markdown, Platforms, Security, Services)
-└── SocialWorker.Api.Tests/            # Comprehensive unit and integration test suite (927 tests)
+└── SocialWorker.Api.Tests/            # Comprehensive unit and integration test suite (1071 tests)
 ```
 
 ### Entry & Startup Sequence
@@ -83,7 +83,7 @@ Endpoints and domain logic are structured into vertical feature folders under `F
   - `BackgroundTaskRetentionService`: Prunes task logs, dead runs, and succeeded/expired schedule queue items older than 7 days.
 - **`Mcp/`**: Model Context Protocol integration.
   - Stateless JSON-RPC 2.0 at `POST /api/mcp` and streaming Server-Sent Events at `GET /api/mcp/sse`.
-  - Exposes 76 tools across 9 domains covering drafts (including in-chat visual preview `preview_draft`), platform variants, media assets/templates, AI image generation (`generate_image`), sources (including full-text search `search_sources`), image inspection (`view_image`), video transcription, feeds, workflows, schedules, calendar events, accounts, reply agents, and monitored posts.
+  - Exposes 81 tools across 9 domains covering drafts (including in-chat visual preview `preview_draft`), platform variants, media assets/templates (`create_template`, `update_template`, `delete_template`, `preview_template`, `render_template`, `generate_template`), AI image generation (`generate_image`), sources (including full-text search `search_sources`), image inspection (`view_image`), video transcription, feeds, workflows, schedules, calendar events, accounts, reply agents, and monitored posts.
 
 ### 2. Static Entity Factories & Invariant Protection
 
@@ -106,7 +106,7 @@ All commands must be executed within Docker containers via the `tooling` profile
 # Build API project
 docker compose --profile tooling run --rm dotnet build
 
-# Run full test suite (927 tests)
+# Run full test suite (1071 tests)
 docker compose --profile tooling run --rm dotnet test ../SocialWorker.Api.Tests/SocialWorker.Api.Tests.csproj
 
 # Run single test class or filter

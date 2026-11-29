@@ -114,15 +114,14 @@ Executa validação completa de limites de caracteres, imagens e formatação pa
   - `accountId` (*string, opcional*): UUID da conta para validação de limites de nível de conta.
 
 #### 9. `publish_thread`
-Dispara a publicação de uma thread nas redes sociais conectadas (Bluesky, Twitter, Threads, LinkedIn). Por padrão, opera em modo assíncrono (*fire-and-forget* enfileirando tarefa de segundo plano) para evitar *timeouts* em gateways HTTP MCP de LLMs como Gemini e Claude. O progresso pode ser acompanhado chamando `get_draft`. Também suporta pré-visualização segura (`dryRun: true`) e publicação síncrona com bloqueio (`waitForCompletion: true`).
+Dispara a publicação de uma thread nas redes sociais conectadas (`Bluesky`, `Twitter`, `Threads`, `LinkedIn`, `Instagram`, `Mastodon`, `GitHubBlog`). Opera sempre em modo assíncrono (*fire-and-forget*, enfileirando tarefa de segundo plano) e idempotente para evitar *timeouts* em gateways HTTP MCP de LLMs e duplicação de posts em retentativas: se a publicação já estiver em andamento, retorna o `taskId` ativo (`deduplicated: true`); se já estiver publicada, retorna as URLs e posts publicados existentes (`status: "already_published"`). O progresso pode ser acompanhado chamando `get_draft`. Também suporta pré-visualização segura (`dryRun: true`).
 - **Parâmetros**:
   - `draftId` (*string, obrigatório*): UUID do rascunho.
   - `platform` (*string, opcional*): Plataforma-alvo única a publicar.
   - `platforms` (*array de strings, opcional*): Múltiplas plataformas para publicação simultânea.
-  - `accountId` (*string, opcional*): UUID da conta para desambiguação de publicação.
+  - `accountId` (*string, opcional*): UUID da conta para desambiguação de publicação (opcional quando há conta marcada com a tag `default`).
   - `dryRun` (*boolean, opcional*): Se `true`, valida e retorna o relatório sem postar na rede social.
   - `confirm` (*boolean, opcional*): Confirmação explícita de publicação irreversível. Padrão: `true`.
-  - `waitForCompletion` (*boolean, opcional*): Se `true`, bloqueia de forma síncrona aguardando a finalização da publicação em vez de enfileirar em segundo plano. Padrão: `false`.
 
 #### 10. `generate_variants`
 Gera variações e adaptações de uma thread para plataformas sociais suportadas (Bluesky, Twitter, Threads, LinkedIn).
@@ -180,6 +179,22 @@ Cadastra um novo template visual na biblioteca do usuário a partir de sua espec
   - `description` (*string, opcional*): Descrição do propósito ou estilo visual.
   - `width` (*integer, opcional*): Largura em pixels (padrão: 1080).
   - `height` (*integer, opcional*): Altura em pixels (padrão: 1080).
+
+#### 16b. `update_template`
+Atualiza um template visual existente (nome, descrição, dimensões ou schema) por ID ou nome exato, validando a renderização no `image-engine` antes de salvar.
+- **Parâmetros**:
+  - `templateId` (*string, obrigatório*): UUID ou nome exato do template.
+  - `name` (*string, opcional*): Novo nome de exibição.
+  - `description` (*string, opcional*): Nova descrição do template.
+  - `width` (*integer, opcional*): Nova largura em pixels.
+  - `height` (*integer, opcional*): Nova altura em pixels.
+  - `schema` (*string, opcional*): Nova especificação JSON declarativa do template.
+  - `test_slots` (*object, opcional*): Valores de slots de teste para validar a renderização quando `schema` for atualizado.
+
+#### 16c. `delete_template`
+Remove um template visual da biblioteca do usuário por ID ou nome exato.
+- **Parâmetros**:
+  - `templateId` (*string, obrigatório*): UUID ou nome exato do template a excluir.
 
 #### 17. `generate_template`
 Gera dinamicamente uma nova especificação de template visual usando o LLM ativo e salva na biblioteca.

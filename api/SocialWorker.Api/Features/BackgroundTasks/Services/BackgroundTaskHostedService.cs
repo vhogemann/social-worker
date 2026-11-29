@@ -13,6 +13,7 @@ namespace SocialWorker.Api.Features.BackgroundTasks.Services;
 public sealed class BackgroundTaskHostedService : BackgroundService
 {
     private const int DefaultWorkerCount = 4;
+    private static readonly TimeSpan DequeueLeaseDuration = TimeSpan.FromMinutes(5);
     private readonly IBackgroundTaskQueue _queue;
     private readonly ITaskHandlerResolver _resolver;
     private readonly IServiceScopeFactory _scopeFactory;
@@ -99,8 +100,7 @@ public sealed class BackgroundTaskHostedService : BackgroundService
         {
             try
             {
-                var defaultLease = TimeSpan.FromMinutes(5);
-                var task = await _queue.DequeueNextAsync(workerId, defaultLease, worker.AllowedTaskTypes, stoppingToken);
+                var task = await _queue.DequeueNextAsync(workerId, DequeueLeaseDuration, worker.AllowedTaskTypes, stoppingToken);
 
                 if (task != null)
                 {
@@ -139,6 +139,12 @@ public sealed class BackgroundTaskHostedService : BackgroundService
             _logger.LogError("No handler found for task type '{TaskType}'. Task {TaskId} failed permanently", task.TaskType, task.Id);
             await _queue.MarkFailedAsync(task.Id, $"No handler registered for task type '{task.TaskType}'", stoppingToken);
             return;
+        }
+
+        var configuredLease = _resolver.GetDefaultLeaseTimeout(task.TaskType);
+        if (configuredLease > DequeueLeaseDuration)
+        {
+            await _queue.ExtendLeaseAsync(task.Id, workerId, configuredLease - DequeueLeaseDuration, stoppingToken);
         }
 
         try

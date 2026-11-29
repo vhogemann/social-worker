@@ -64,7 +64,28 @@ public sealed class PostgresBackgroundTaskQueue : IBackgroundTaskQueue
 
         var task = BackgroundTask.Create(taskType, payload, options);
         db.BackgroundTasks.Add(task);
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException) when (!string.IsNullOrWhiteSpace(options.DeduplicationKey))
+        {
+            db.Entry(task).State = EntityState.Detached;
+            var existing = await db.BackgroundTasks
+                .AsNoTracking()
+                .FirstOrDefaultAsync(t =>
+                    t.DeduplicationKey == options.DeduplicationKey &&
+                    (t.Status == BackgroundTaskStatus.Pending || t.Status == BackgroundTaskStatus.Running), ct);
+
+            if (existing != null)
+            {
+                _logger.LogDebug("Task of type '{TaskType}' with key '{Key}' already active (id: {TaskId}) after concurrent insert, skipping",
+                    taskType, options.DeduplicationKey, existing.Id);
+                return existing.Id;
+            }
+
+            throw;
+        }
 
         _signal.Writer.TryWrite(true);
         _logger.LogInformation("Enqueued background task {TaskId} of type '{TaskType}' (priority: {Priority})",

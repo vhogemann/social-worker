@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
 using SocialWorker.Api.Data;
 using SocialWorker.Api.Data.Entities;
+using SocialWorker.Api.Features.BackgroundTasks.Models;
 using SocialWorker.Api.Features.Publishing.Bluesky;
 using SocialWorker.Api.Infrastructure;
 
@@ -63,6 +64,16 @@ public static class PublishingEndpoint
                 .ToListAsync(ct);
 
             return Results.Ok(PublishResult.Succeeded(existingPosts));
+        }
+
+        var dedupKey = $"publish-thread:{thread.Id}";
+        var hasActiveTask = await db.BackgroundTasks
+            .AsNoTracking()
+            .AnyAsync(t => t.DeduplicationKey == dedupKey &&
+                (t.Status == BackgroundTaskStatus.Pending || t.Status == BackgroundTaskStatus.Running), ct);
+        if (hasActiveTask)
+        {
+            return Results.Conflict(new ApiErrorResponse("A publishing operation is already queued or in progress for this thread."));
         }
 
         var validationError = await validationService.ValidateForPublishAsync(thread, ct);

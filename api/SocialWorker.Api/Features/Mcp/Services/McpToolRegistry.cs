@@ -255,17 +255,16 @@ public sealed class McpToolRegistry
                 "required": ["draftId"]
             }
             """)),
-            new("publish_thread", "Publish a draft to a live social media platform (e.g. Bluesky, Twitter/X, Threads, LinkedIn) with server-enforced validation. Runs asynchronously in the background by default; use get_draft to monitor status.", CreateSchema("""
+            new("publish_thread", "Publish a draft to a live social media platform (Bluesky, Twitter/X, Threads, LinkedIn, Instagram, Mastodon, GitHubBlog) with server-enforced validation. Always runs asynchronously (fire-and-forget) and is idempotent: retrying returns the active task ID if publishing is in progress or existing published URLs/posts if already sent. Use get_draft to monitor status.", CreateSchema("""
             {
                 "type": "object",
                 "properties": {
                     "draftId": { "type": "string", "description": "The UUID of the draft to publish." },
-                    "platform": { "type": "string", "description": "The target platform (e.g. 'Bluesky', 'Twitter', 'Threads', 'LinkedIn')." },
+                    "platform": { "type": "string", "description": "The target platform (e.g. 'Bluesky', 'Twitter', 'Threads', 'LinkedIn', 'Instagram', 'Mastodon', 'GitHubBlog')." },
                     "platforms": { "type": "array", "items": { "type": "string" }, "description": "Optional list of platforms to publish to simultaneously (e.g. ['Bluesky', 'Twitter'])." },
-                    "accountId": { "type": "string", "description": "Optional account ID to publish with. Required if the user has multiple accounts for this platform." },
+                    "accountId": { "type": "string", "description": "Optional account ID to publish with. Required if the user has multiple accounts for this platform (unless one is tagged 'default')." },
                     "dryRun": { "type": "boolean", "description": "If true, simulates validation, account resolution, and post preview without posting to live platform." },
-                    "confirm": { "type": "boolean", "description": "Confirmation flag required for irreversible live publishing actions. Defaults to true." },
-                    "waitForCompletion": { "type": "boolean", "description": "If true, blocks synchronously until publishing completes instead of queuing in background. Defaults to false." }
+                    "confirm": { "type": "boolean", "description": "Confirmation flag required for irreversible live publishing actions. Defaults to true." }
                 },
                 "required": ["draftId"]
             }
@@ -807,6 +806,30 @@ public sealed class McpToolRegistry
                 "required": ["name", "schema"]
             }
             """)),
+            new("update_template", "Updates an existing graphic template in the library (name, description, dimensions, or schema) by ID or exact name, validating rendering with image-engine before saving.", CreateSchema("""
+            {
+                "type": "object",
+                "properties": {
+                    "templateId": { "type": "string", "description": "The exact GUID or exact Name of the template to update." },
+                    "name": { "type": "string", "description": "Updated display name for the template. Preserves existing name if omitted." },
+                    "description": { "type": "string", "description": "Updated description of the visual layout and intended use-case. Preserves existing description if omitted." },
+                    "width": { "type": "integer", "description": "Updated canvas width in pixels. Preserves existing width if omitted." },
+                    "height": { "type": "integer", "description": "Updated canvas height in pixels. Preserves existing height if omitted." },
+                    "schema": { "type": "string", "description": "Updated full declarative JSON schema definition containing 'name', 'width', 'height', 'slots', and 'layers'. Validated with image-engine before saving." },
+                    "test_slots": { "type": "object", "description": "Optional sample slot values used to validate rendering when schema is updated.", "additionalProperties": { "type": "string" } }
+                },
+                "required": ["templateId"]
+            }
+            """)),
+            new("delete_template", "Deletes a graphic template from the user's template library by ID or exact name.", CreateSchema("""
+            {
+                "type": "object",
+                "properties": {
+                    "templateId": { "type": "string", "description": "The exact GUID or exact Name of the template to delete." }
+                },
+                "required": ["templateId"]
+            }
+            """)),
             new("generate_template", "Uses the AI graphic designer to generate a new template schema from a natural language prompt, validates rendering, and saves it to the library.", CreateSchema("""
             {
                 "type": "object",
@@ -1171,6 +1194,8 @@ public sealed class McpToolRegistry
                 "get_template" => await HandleGetTemplateAsync(userId, args, ct),
                 "preview_template" => await HandlePreviewTemplateAsync(userId, args, ct),
                 "create_template" => await HandleCreateTemplateAsync(userId, args, ct),
+                "update_template" => await HandleUpdateTemplateAsync(userId, args, ct),
+                "delete_template" => await HandleDeleteTemplateAsync(userId, args, ct),
                 "generate_template" => await HandleGenerateTemplateAsync(userId, args, ct),
                 "render_template" => await HandleRenderTemplateAsync(userId, args, ct),
                 "generate_image" => await HandleGenerateImageAsync(userId, args, ct),
@@ -1348,17 +1373,27 @@ public sealed class McpToolRegistry
 
         bool isAllSent = allThreads.Count > 0 && allThreads.All(t => string.Equals(t.Stage, "Sent", StringComparison.OrdinalIgnoreCase) || string.Equals(t.Stage, "Published", StringComparison.OrdinalIgnoreCase));
         bool hasPublishErrors = allThreads.Any(t => !string.IsNullOrEmpty(t.LastPublishError));
-        bool isAnyPublishing = allThreads.Any(t => string.Equals(t.Stage, "Scheduled", StringComparison.OrdinalIgnoreCase));
 
-        if (!isAnyPublishing && _taskQueue != null && threadIds.Count > 0)
+        bool hasActivePublishTask = false;
+        bool hasActiveScheduleItem = false;
+        if (threadIds.Count > 0)
         {
             var activeKeys = threadIds.Select(id => $"publish-thread:{id}").ToList();
-            isAnyPublishing = await _db.BackgroundTasks
+            hasActivePublishTask = await _db.BackgroundTasks
                 .AsNoTracking()
                 .AnyAsync(t => t.TaskType == SocialWorker.Api.Features.Publishing.Handlers.PublishThreadTaskHandler.TaskTypeName &&
                     (t.Status == BackgroundTaskStatus.Pending || t.Status == BackgroundTaskStatus.Running) &&
                     t.DeduplicationKey != null && activeKeys.Contains(t.DeduplicationKey), ct);
+
+            hasActiveScheduleItem = await _db.ScheduleQueueItems
+                .AsNoTracking()
+                .AnyAsync(q => threadIds.Contains(q.PlatformThreadId) &&
+                    (q.Status == ScheduleQueueItemStatus.Queued || q.Status == ScheduleQueueItemStatus.Dispatched), ct);
         }
+
+        bool hasScheduledStageWithoutError = allThreads.Any(t =>
+            string.Equals(t.Stage, "Scheduled", StringComparison.OrdinalIgnoreCase) &&
+            string.IsNullOrEmpty(t.LastPublishError));
 
         int totalSegments = 0;
         foreach (var t in allThreads)
@@ -1372,7 +1407,7 @@ public sealed class McpToolRegistry
         }
 
         string publishingStatus = "idle";
-        if (isAnyPublishing)
+        if (hasActivePublishTask || hasActiveScheduleItem)
         {
             publishingStatus = "publishing";
         }
@@ -1387,6 +1422,10 @@ public sealed class McpToolRegistry
         else if (hasPublishErrors)
         {
             publishingStatus = "failed";
+        }
+        else if (hasScheduledStageWithoutError)
+        {
+            publishingStatus = "publishing";
         }
 
         string? lastPublishError = allThreads.FirstOrDefault(t => !string.IsNullOrEmpty(t.LastPublishError))?.LastPublishError;
@@ -1641,8 +1680,9 @@ public sealed class McpToolRegistry
         {
             foreach (var el in platsProp.EnumerateArray())
             {
-                if (!string.IsNullOrWhiteSpace(el.GetString()))
-                    platforms.Add(el.GetString()!);
+                var val = el.GetString();
+                if (!string.IsNullOrWhiteSpace(val) && !platforms.Contains(val, StringComparer.OrdinalIgnoreCase))
+                    platforms.Add(val);
             }
         }
         else if (args.TryGetProperty("platform", out var pProp) && !string.IsNullOrWhiteSpace(pProp.GetString()))
@@ -1650,15 +1690,20 @@ public sealed class McpToolRegistry
             platforms.Add(pProp.GetString()!);
         }
 
+        var draft = await _db.Drafts
+            .Include(d => d.Threads)
+            .FirstOrDefaultAsync(d => d.Id == draftId && d.UserId == userId, ct);
+
+        if (draft == null)
+        {
+            return TextError("Draft not found.");
+        }
+
         if (platforms.Count == 0)
         {
-            var draft = await _db.Drafts.Include(d => d.Threads).FirstOrDefaultAsync(d => d.Id == draftId && d.UserId == userId, ct);
-            if (draft != null)
-            {
-                var candidate = draft.Threads.FirstOrDefault()?.Platform ?? draft.TargetPlatform?.ToString();
-                if (!string.IsNullOrWhiteSpace(candidate))
-                    platforms.Add(candidate);
-            }
+            var candidate = draft.Threads.FirstOrDefault()?.Platform ?? draft.TargetPlatform?.ToString();
+            if (!string.IsNullOrWhiteSpace(candidate))
+                platforms.Add(candidate);
             if (platforms.Count == 0)
                 platforms.Add("Bluesky");
         }
@@ -1669,7 +1714,6 @@ public sealed class McpToolRegistry
             accountId = parsedAccId;
         }
 
-        var publishTool = new PublishPlatformTool(_db, _publisherResolver, _blueskyValidator, _replyTargetResolver, _validatorResolver);
         var validatorTool = new ValidateDraftTool(_db, _validatorResolver);
 
         if (isDryRun)
@@ -1678,13 +1722,18 @@ public sealed class McpToolRegistry
             foreach (var plat in platforms)
             {
                 var normalizedPlat = SocialPlatformParser.TryParse(plat, out var parsedPlat) ? parsedPlat.ToString() : plat;
-                var matchingAccounts = await _db.Accounts
-                    .Where(a => a.UserId == userId && (a.Platform.ToLower() == plat.ToLower() || a.Platform.ToLower() == normalizedPlat.ToLower()))
-                    .ToListAsync(ct);
+                var existingThread = draft.Threads.FirstOrDefault(t =>
+                    t.Platform.Equals(plat, StringComparison.OrdinalIgnoreCase) ||
+                    t.Platform.Equals(normalizedPlat, StringComparison.OrdinalIgnoreCase));
 
-                var resolvedAccount = accountId.HasValue
-                    ? matchingAccounts.FirstOrDefault(a => a.Id == accountId.Value)
-                    : (matchingAccounts.Count == 1 ? matchingAccounts[0] : null);
+                var (resolvedAccount, matchingAccounts, _) = await ResolveAccountForPlatformAsync(
+                    userId,
+                    plat,
+                    normalizedPlat,
+                    accountId,
+                    existingThread?.AccountId,
+                    draft.TargetAccountId,
+                    ct);
 
                 var validation = await validatorTool.ExecuteAsync(
                     new ValidateDraftArgs(null, plat),
@@ -1719,157 +1768,256 @@ public sealed class McpToolRegistry
             }, JsonOptions));
         }
 
-        bool waitForCompletion = args.TryGetProperty("waitForCompletion", out var wfProp) && wfProp.ValueKind == JsonValueKind.True;
-
-        if (!waitForCompletion && _taskQueue != null)
+        if (_taskQueue == null)
         {
-            var draft = await _db.Drafts.Include(d => d.Threads).FirstOrDefaultAsync(d => d.Id == draftId && d.UserId == userId, ct);
-            if (draft == null)
-            {
-                return TextError("Draft not found.");
-            }
-
-            var taskIds = new List<Guid>();
-            foreach (var plat in platforms)
-            {
-                var normalizedPlat = SocialPlatformParser.TryParse(plat, out var parsedPlat) ? parsedPlat.ToString() : plat;
-                var thread = draft.Threads.FirstOrDefault(t => t.Platform.Equals(plat, StringComparison.OrdinalIgnoreCase) || t.Platform.Equals(normalizedPlat, StringComparison.OrdinalIgnoreCase));
-                if (thread == null)
-                {
-                    if (!string.IsNullOrWhiteSpace(draft.Content))
-                    {
-                        thread = new PlatformThread
-                        {
-                            DraftId = draft.Id,
-                            Platform = normalizedPlat,
-                            Content = draft.Content,
-                            Stage = PlatformThreadStage.Draft,
-                            UpdatedAt = DateTime.UtcNow
-                        };
-                        _db.PlatformThreads.Add(thread);
-                        await _db.SaveChangesAsync(ct);
-                    }
-                    else
-                    {
-                        return TextError($"No platform thread found for platform '{plat}' in this draft.");
-                    }
-                }
-
-                if (thread.Stage == PlatformThreadStage.Sent)
-                {
-                    continue;
-                }
-
-                var matchingAccounts = await _db.Accounts
-                    .Where(a => a.UserId == userId && (a.Platform.ToLower() == plat.ToLower() || a.Platform.ToLower() == normalizedPlat.ToLower()))
-                    .ToListAsync(ct);
-
-                var resolvedAccount = accountId.HasValue
-                    ? matchingAccounts.FirstOrDefault(a => a.Id == accountId.Value)
-                    : (matchingAccounts.Count == 1 ? matchingAccounts[0] : null);
-
-                if (resolvedAccount == null)
-                {
-                    if (matchingAccounts.Count == 0)
-                    {
-                        return TextError($"No connected account found for platform: {plat}");
-                    }
-                    var accountListStr = string.Join(", ", matchingAccounts.Select(a => $"{a.Handle ?? a.Id.ToString()} (ID: {a.Id})"));
-                    return TextError($"Multiple accounts found for platform '{plat}'. Please specify 'accountId': {accountListStr}");
-                }
-
-                var validation = await validatorTool.ExecuteAsync(
-                    new ValidateDraftArgs(null, plat),
-                    SocialWorker.Api.Features.Chat.Models.ToolExecutionContext.Create(userId, draftId));
-
-                if (validation.HasBlockingErrors)
-                {
-                    var firstError = validation.Posts.SelectMany(p => p.Issues).FirstOrDefault(i => i.Severity == ValidateDraftSeverity.Error);
-                    return TextError(firstError?.Message ?? "Validation failed.");
-                }
-
-                thread.AccountId = resolvedAccount.Id;
-                thread.Stage = PlatformThreadStage.Scheduled;
-                thread.LastPublishError = null;
-                thread.UpdatedAt = DateTime.UtcNow;
-                await _db.SaveChangesAsync(ct);
-
-                var taskId = await _taskQueue.EnqueueAsync(
-                    SocialWorker.Api.Features.Publishing.Handlers.PublishThreadTaskHandler.TaskTypeName,
-                    new SocialWorker.Api.Features.Publishing.Models.PublishThreadTaskPayload(draftId, thread.Id, userId, plat, resolvedAccount.Id),
-                    EnqueueTaskOptions.WithDeduplication($"publish-thread:{thread.Id}"),
-                    ct);
-
-                taskIds.Add(taskId);
-            }
-
-            if (taskIds.Count == 0 && platforms.Count > 0)
-            {
-                return TextResult(JsonSerializer.Serialize(new
-                {
-                    success = true,
-                    status = "already_published",
-                    draftId,
-                    platforms,
-                    message = "Thread is already published."
-                }, JsonOptions));
-            }
-
-            return TextResult(JsonSerializer.Serialize(new
-            {
-                success = true,
-                status = "publishing",
-                draftId,
-                platforms,
-                taskIds,
-                message = "Thread publishing initiated in the background. Use get_draft to monitor status and published URLs."
-            }, JsonOptions));
+            return TextError("Background task queue is not available for asynchronous publishing.");
         }
 
-        var results = new List<object>();
+        var taskIds = new List<Guid>();
+        var publishedPosts = new List<object>();
+        var publishedUrls = new List<string>();
+        var perPlatformResults = new List<object>();
+        bool anyEnqueued = false;
+        bool allDeduplicated = true;
+
         foreach (var plat in platforms)
         {
-            var result = await publishTool.ExecuteAsync(
-                new PublishPlatformArgs(plat, accountId),
-                SocialWorker.Api.Features.Chat.Models.ToolExecutionContext.Create(userId, draftId));
+            var normalizedPlat = SocialPlatformParser.TryParse(plat, out var parsedPlat) ? parsedPlat.ToString() : plat;
+            var thread = draft.Threads.FirstOrDefault(t =>
+                t.Platform.Equals(plat, StringComparison.OrdinalIgnoreCase) ||
+                t.Platform.Equals(normalizedPlat, StringComparison.OrdinalIgnoreCase));
 
-            if (!result.Success)
+            if (thread == null)
             {
-                return TextError(result.Error ?? result.Message);
+                if (string.IsNullOrWhiteSpace(draft.Content))
+                {
+                    return TextError($"No platform thread found for platform '{plat}' in this draft.");
+                }
+
+                thread = new PlatformThread
+                {
+                    DraftId = draft.Id,
+                    Platform = normalizedPlat,
+                    Content = draft.Content,
+                    Stage = PlatformThreadStage.Draft,
+                    UpdatedAt = DateTime.UtcNow
+                };
+                _db.PlatformThreads.Add(thread);
+                try
+                {
+                    await _db.SaveChangesAsync(ct);
+                }
+                catch (DbUpdateException)
+                {
+                    _db.Entry(thread).State = EntityState.Detached;
+                    thread = await _db.PlatformThreads.FirstOrDefaultAsync(
+                        t => t.DraftId == draft.Id &&
+                             (t.Platform.ToLower() == plat.ToLower() || t.Platform.ToLower() == normalizedPlat.ToLower()),
+                        ct);
+                    if (thread == null)
+                    {
+                        throw;
+                    }
+                }
             }
 
-            results.Add(new
+            if (thread.Stage == PlatformThreadStage.Sent)
+            {
+                var existingPosts = await _db.Posts
+                    .AsNoTracking()
+                    .Where(p => p.PlatformThreadId == thread.Id)
+                    .OrderBy(p => p.SegmentIndex)
+                    .ToListAsync(ct);
+
+                var threadPostDtos = existingPosts.Select(p => new
+                {
+                    id = p.Id,
+                    platform = p.Platform,
+                    remoteId = p.RemoteId ?? "",
+                    remoteCid = p.RemoteCid,
+                    url = p.Url ?? "",
+                    segmentIndex = p.SegmentIndex,
+                    publishedText = p.PublishedText,
+                    postedAt = p.PostedAt
+                }).ToList();
+
+                var threadUrls = existingPosts
+                    .Where(p => !string.IsNullOrEmpty(p.Url))
+                    .Select(p => p.Url!)
+                    .Distinct()
+                    .ToList();
+
+                publishedPosts.AddRange(threadPostDtos);
+                publishedUrls.AddRange(threadUrls);
+                perPlatformResults.Add(new
+                {
+                    platform = plat,
+                    normalizedPlatform = normalizedPlat,
+                    threadId = thread.Id,
+                    status = "already_published",
+                    deduplicated = true,
+                    taskId = (Guid?)null,
+                    publishedUrls = threadUrls,
+                    posts = threadPostDtos
+                });
+                continue;
+            }
+
+            var dedupKey = $"publish-thread:{thread.Id}";
+            var activeTask = await _db.BackgroundTasks
+                .AsNoTracking()
+                .FirstOrDefaultAsync(t =>
+                    t.DeduplicationKey == dedupKey &&
+                    (t.Status == BackgroundTaskStatus.Pending || t.Status == BackgroundTaskStatus.Running),
+                    ct);
+
+            if (activeTask != null)
+            {
+                taskIds.Add(activeTask.Id);
+                perPlatformResults.Add(new
+                {
+                    platform = plat,
+                    normalizedPlatform = normalizedPlat,
+                    threadId = thread.Id,
+                    status = "publishing",
+                    deduplicated = true,
+                    taskId = (Guid?)activeTask.Id,
+                    publishedUrls = Array.Empty<string>(),
+                    posts = Array.Empty<object>()
+                });
+                continue;
+            }
+
+            var (resolvedAccount, _, accountError) = await ResolveAccountForPlatformAsync(
+                userId,
+                plat,
+                normalizedPlat,
+                accountId,
+                thread.AccountId,
+                draft.TargetAccountId,
+                ct);
+
+            if (resolvedAccount == null)
+            {
+                return TextError(accountError ?? $"No connected account found for platform: {plat}");
+            }
+
+            var validation = await validatorTool.ExecuteAsync(
+                new ValidateDraftArgs(null, plat),
+                SocialWorker.Api.Features.Chat.Models.ToolExecutionContext.Create(userId, draftId));
+
+            if (validation.HasBlockingErrors)
+            {
+                var firstError = validation.Posts.SelectMany(p => p.Issues).FirstOrDefault(i => i.Severity == ValidateDraftSeverity.Error);
+                return TextError(firstError?.Message ?? "Validation failed.");
+            }
+
+            thread.AccountId = resolvedAccount.Id;
+            thread.Stage = PlatformThreadStage.Scheduled;
+            thread.LastPublishError = null;
+            thread.UpdatedAt = DateTime.UtcNow;
+            await _db.SaveChangesAsync(ct);
+
+            var taskId = await _taskQueue.EnqueueAsync(
+                SocialWorker.Api.Features.Publishing.Handlers.PublishThreadTaskHandler.TaskTypeName,
+                new SocialWorker.Api.Features.Publishing.Models.PublishThreadTaskPayload(draftId, thread.Id, userId, normalizedPlat, resolvedAccount.Id),
+                EnqueueTaskOptions.WithDeduplication(dedupKey),
+                ct);
+
+            anyEnqueued = true;
+            allDeduplicated = false;
+            taskIds.Add(taskId);
+            perPlatformResults.Add(new
             {
                 platform = plat,
-                success = result.Success,
-                message = result.Message,
-                posts = result.Posts
+                normalizedPlatform = normalizedPlat,
+                threadId = thread.Id,
+                status = "publishing",
+                deduplicated = false,
+                taskId = (Guid?)taskId,
+                publishedUrls = Array.Empty<string>(),
+                posts = Array.Empty<object>()
             });
         }
 
-        var allPublishedPosts = results
-            .SelectMany(r => ((dynamic)r).posts as IEnumerable<SocialWorker.Api.Features.Publishing.PublishedPost> ?? Enumerable.Empty<SocialWorker.Api.Features.Publishing.PublishedPost>())
-            .ToList();
+        var distinctTaskIds = taskIds.Distinct().ToList();
+        var distinctUrls = publishedUrls.Distinct().ToList();
+        var overallStatus = distinctTaskIds.Count > 0 ? "publishing" : "already_published";
+        var overallDeduplicated = !anyEnqueued && allDeduplicated;
 
-        var publishedUrls = allPublishedPosts
-            .Where(p => !string.IsNullOrEmpty(p.Url))
-            .Select(p => p.Url)
-            .Distinct()
-            .ToList();
-
-        var summaryMessage = results.Count == 1
-            ? ((dynamic)results[0]).message
-            : $"Successfully published draft to {results.Count} platforms.";
+        var summaryMessage = overallStatus == "already_published"
+            ? "Thread is already published."
+            : (overallDeduplicated
+                ? "Thread publishing is already in progress. Use get_draft to monitor status and published URLs."
+                : "Thread publishing initiated in the background. Use get_draft to monitor status and published URLs.");
 
         return TextResult(JsonSerializer.Serialize(new
         {
             success = true,
+            status = overallStatus,
+            deduplicated = overallDeduplicated,
             draftId,
-            publishedPlatforms = results,
-            posts = allPublishedPosts,
-            publishedUrls,
+            platforms,
+            taskIds = distinctTaskIds,
+            publishedUrls = distinctUrls,
+            posts = publishedPosts,
+            results = perPlatformResults,
             message = summaryMessage
         }, JsonOptions));
+    }
+
+    private async Task<(Account? Account, List<Account> MatchingAccounts, string? Error)> ResolveAccountForPlatformAsync(
+        Guid userId,
+        string platform,
+        string normalizedPlatform,
+        Guid? explicitAccountId,
+        Guid? threadAccountId,
+        Guid? draftTargetAccountId,
+        CancellationToken ct)
+    {
+        var matchingAccounts = await _db.Accounts
+            .Where(a => a.UserId == userId &&
+                (a.Platform.ToLower() == platform.ToLower() || a.Platform.ToLower() == normalizedPlatform.ToLower()))
+            .ToListAsync(ct);
+
+        if (explicitAccountId.HasValue)
+        {
+            var explicitMatch = matchingAccounts.FirstOrDefault(a => a.Id == explicitAccountId.Value);
+            if (explicitMatch == null)
+            {
+                return (null, matchingAccounts, $"Account '{explicitAccountId.Value}' not found or does not belong to platform '{platform}'.");
+            }
+            return (explicitMatch, matchingAccounts, null);
+        }
+
+        var preferredAccountId = threadAccountId ?? draftTargetAccountId;
+        if (preferredAccountId.HasValue)
+        {
+            var preferredMatch = matchingAccounts.FirstOrDefault(a => a.Id == preferredAccountId.Value);
+            if (preferredMatch != null)
+            {
+                return (preferredMatch, matchingAccounts, null);
+            }
+        }
+
+        if (matchingAccounts.Count == 0)
+        {
+            return (null, matchingAccounts, $"No connected account found for platform: {platform}");
+        }
+
+        if (matchingAccounts.Count == 1)
+        {
+            return (matchingAccounts[0], matchingAccounts, null);
+        }
+
+        var defaultAccount = matchingAccounts.FirstOrDefault(a => TagHelper.HasTag(a.Tags, "default"));
+        if (defaultAccount != null)
+        {
+            return (defaultAccount, matchingAccounts, null);
+        }
+
+        var accountListStr = string.Join(", ", matchingAccounts.Select(a => $"{a.Handle ?? a.Id.ToString()} (ID: {a.Id})"));
+        return (null, matchingAccounts, $"Multiple accounts found for platform '{platform}'. Please specify 'accountId': {accountListStr}");
     }
 
     private async Task<McpToolCallResult> HandleListSourcesAsync(Guid userId, JsonElement args, CancellationToken ct)
@@ -4114,15 +4262,7 @@ public sealed class McpToolRegistry
             return TextError("templateId is required (GUID or Name).");
 
         var searchId = tProp.GetString()!.Trim();
-        Template? template = null;
-        if (Guid.TryParse(searchId, out var parsedGuid))
-        {
-            template = await _db.Templates.AsNoTracking()
-                .FirstOrDefaultAsync(t => t.Id == parsedGuid && t.UserId == userId, ct);
-        }
-
-        template ??= await _db.Templates.AsNoTracking()
-            .FirstOrDefaultAsync(t => t.Name.ToLower() == searchId.ToLowerInvariant() && t.UserId == userId, ct);
+        var template = await FindUserTemplateAsync(userId, searchId, asNoTracking: true, ct);
 
         if (template == null)
             return TextError($"Template '{searchId}' not found.");
@@ -4230,6 +4370,174 @@ public sealed class McpToolRegistry
             success = true,
             templateId = result.TemplateId,
             message = result.Message
+        }, JsonOptions));
+    }
+
+    private async Task<Template?> FindUserTemplateAsync(Guid userId, string searchId, bool asNoTracking, CancellationToken ct)
+    {
+        IQueryable<Template> query = asNoTracking ? _db.Templates.AsNoTracking() : _db.Templates;
+        Template? template = null;
+        if (Guid.TryParse(searchId, out var parsedGuid))
+        {
+            template = await query.FirstOrDefaultAsync(t => t.Id == parsedGuid && t.UserId == userId, ct);
+        }
+
+        template ??= await query.FirstOrDefaultAsync(t => t.Name.ToLower() == searchId.ToLowerInvariant() && t.UserId == userId, ct);
+        return template;
+    }
+
+    private async Task<McpToolCallResult> HandleUpdateTemplateAsync(Guid userId, JsonElement args, CancellationToken ct)
+    {
+        if (!args.TryGetProperty("templateId", out var idProp) || string.IsNullOrWhiteSpace(idProp.GetString()))
+            return TextError("templateId is required.");
+
+        var searchId = idProp.GetString()!.Trim();
+        var template = await FindUserTemplateAsync(userId, searchId, asNoTracking: false, ct);
+        if (template == null)
+            return TextError($"Template '{searchId}' not found.");
+
+        bool hasUpdateField = false;
+        string nextName = template.Name;
+        if (args.TryGetProperty("name", out var nProp) && nProp.ValueKind != JsonValueKind.Null)
+        {
+            var rawName = nProp.GetString();
+            if (string.IsNullOrWhiteSpace(rawName))
+                return TextError("name cannot be empty.");
+            nextName = rawName.Trim();
+            hasUpdateField = true;
+        }
+
+        string? nextDescription = template.Description;
+        if (args.TryGetProperty("description", out var dProp))
+        {
+            nextDescription = dProp.ValueKind == JsonValueKind.Null ? null : dProp.GetString()?.Trim();
+            hasUpdateField = true;
+        }
+
+        int nextWidth = template.Width;
+        if (args.TryGetProperty("width", out var wProp) && wProp.ValueKind != JsonValueKind.Null)
+        {
+            if (!wProp.TryGetInt32(out var w) || w <= 0)
+                return TextError("width must be a positive integer.");
+            nextWidth = w;
+            hasUpdateField = true;
+        }
+
+        int nextHeight = template.Height;
+        if (args.TryGetProperty("height", out var hProp) && hProp.ValueKind != JsonValueKind.Null)
+        {
+            if (!hProp.TryGetInt32(out var h) || h <= 0)
+                return TextError("height must be a positive integer.");
+            nextHeight = h;
+            hasUpdateField = true;
+        }
+
+        string? updatedSchema = null;
+        if (args.TryGetProperty("schema", out var sProp) && sProp.ValueKind != JsonValueKind.Null)
+        {
+            var rawSchema = sProp.GetString();
+            if (string.IsNullOrWhiteSpace(rawSchema))
+                return TextError("schema JSON cannot be empty.");
+            try
+            {
+                using var _ = JsonDocument.Parse(rawSchema);
+            }
+            catch (JsonException ex)
+            {
+                return TextError($"schema must be valid JSON: {ex.Message}");
+            }
+            updatedSchema = rawSchema;
+            hasUpdateField = true;
+        }
+
+        if (!hasUpdateField)
+            return TextError("At least one field (name, description, width, height, or schema) must be provided to update.");
+
+        if (updatedSchema != null)
+        {
+            var imageEngine = ResolveImageEngine();
+            if (imageEngine == null)
+                return TextError("ImageEngine is not configured.");
+
+            var mediaService = ResolveMediaService();
+            var testSlots = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (args.TryGetProperty("test_slots", out var slotsEl) && slotsEl.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var prop in slotsEl.EnumerateObject())
+                {
+                    testSlots[prop.Name] = prop.Value.GetString() ?? prop.Value.GetRawText();
+                }
+            }
+            else
+            {
+                testSlots = TemplateGeneratorService.GenerateSampleSlots(updatedSchema);
+            }
+
+            var images = new Dictionary<string, (Stream Stream, string FileName, string MimeType)>();
+            var disposables = new List<IDisposable>();
+            try
+            {
+                if (mediaService != null)
+                {
+                    await TemplateAssetResolver.ResolveTemplateImagesAsync(updatedSchema, testSlots, images, disposables, mediaService, ct);
+                }
+                await imageEngine.RenderTemplateAsync(updatedSchema, testSlots, images, ct);
+            }
+            catch (Exception ex)
+            {
+                return TextError($"Failed to render and validate template schema: {ex.Message}");
+            }
+            finally
+            {
+                foreach (var d in disposables) d.Dispose();
+            }
+
+            template.Schema = updatedSchema;
+        }
+
+        template.Name = nextName;
+        template.Description = nextDescription;
+        template.Width = nextWidth;
+        template.Height = nextHeight;
+        template.UpdatedAt = DateTime.UtcNow;
+
+        await _db.SaveChangesAsync(ct);
+
+        return TextResult(JsonSerializer.Serialize(new
+        {
+            success = true,
+            templateId = template.Id,
+            name = template.Name,
+            description = template.Description,
+            width = template.Width,
+            height = template.Height,
+            updatedAt = template.UpdatedAt,
+            message = $"Successfully updated template '{template.Name}' (ID: {template.Id}, {template.Width}x{template.Height})."
+        }, JsonOptions));
+    }
+
+    private async Task<McpToolCallResult> HandleDeleteTemplateAsync(Guid userId, JsonElement args, CancellationToken ct)
+    {
+        if (!args.TryGetProperty("templateId", out var idProp) || string.IsNullOrWhiteSpace(idProp.GetString()))
+            return TextError("templateId is required.");
+
+        var searchId = idProp.GetString()!.Trim();
+        var template = await FindUserTemplateAsync(userId, searchId, asNoTracking: false, ct);
+        if (template == null)
+            return TextError($"Template '{searchId}' not found.");
+
+        var deletedId = template.Id;
+        var deletedName = template.Name;
+
+        _db.Templates.Remove(template);
+        await _db.SaveChangesAsync(ct);
+
+        return TextResult(JsonSerializer.Serialize(new
+        {
+            success = true,
+            templateId = deletedId,
+            name = deletedName,
+            message = $"Template '{deletedName}' (ID: {deletedId}) deleted successfully."
         }, JsonOptions));
     }
 

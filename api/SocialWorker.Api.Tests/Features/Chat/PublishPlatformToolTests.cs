@@ -424,6 +424,100 @@ public sealed class PublishPlatformToolTests : SqliteTestBase
         Assert.Equal(1, stubPublisher.CallCount);
     }
 
+    [Fact]
+    public async Task ExecuteAsync_ReturnsError_WhenActiveBackgroundPublishTaskExists()
+    {
+        using var db = CreateDbContext();
+        var userId = Guid.NewGuid();
+        var draftId = Guid.NewGuid();
+        var threadId = Guid.NewGuid();
+
+        db.Users.Add(new AppUser { Id = userId, Username = "u", Email = "u@example.com", PasswordHash = "hash" });
+        db.Drafts.Add(new Draft { Id = draftId, UserId = userId, Title = "Draft", Status = DraftStatus.Editing });
+        db.PlatformThreads.Add(new PlatformThread
+        {
+            Id = threadId,
+            DraftId = draftId,
+            Platform = "MetaThreads",
+            Stage = PlatformThreadStage.Scheduled,
+            Content = "Hello from Threads"
+        });
+        db.Accounts.Add(new Account
+        {
+            Id = Guid.NewGuid(),
+            UserId = userId,
+            Platform = "MetaThreads",
+            Handle = "tester",
+            CredentialsEncrypted = "encrypted"
+        });
+        db.BackgroundTasks.Add(BackgroundTask.Create(
+            "publish-thread",
+            new { DraftId = draftId, ThreadId = threadId },
+            SocialWorker.Api.Features.BackgroundTasks.Models.EnqueueTaskOptions.WithDeduplication($"publish-thread:{threadId}")));
+        await db.SaveChangesAsync();
+
+        var stubPublisher = new StubPublisher();
+        var resolver = new StubPublisherResolver(stubPublisher);
+        var replyResolver = new StubReplyTargetResolver(new BlueskyReplyTargetResolutionResult(false, null, null, null, null, null, null, null, null, "not used"));
+        var validator = new BlueskyContentValidator();
+        var tool = new PublishPlatformTool(db, resolver, validator, replyResolver);
+
+        var result = await tool.ExecuteAsync(new PublishPlatformArgs("Threads"), SocialWorker.Api.Features.Chat.Models.ToolExecutionContext.Create(userId, draftId));
+
+        Assert.False(result.Success);
+        Assert.Contains("already queued or in progress", result.Error ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, stubPublisher.CallCount);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ReturnsError_WhenPublishLockCannotBeAcquired()
+    {
+        using var db = CreateDbContext();
+        var userId = Guid.NewGuid();
+        var draftId = Guid.NewGuid();
+        var threadId = Guid.NewGuid();
+
+        db.Users.Add(new AppUser { Id = userId, Username = "u", Email = "u@example.com", PasswordHash = "hash" });
+        db.Drafts.Add(new Draft { Id = draftId, UserId = userId, Title = "Draft", Status = DraftStatus.Editing });
+        db.PlatformThreads.Add(new PlatformThread
+        {
+            Id = threadId,
+            DraftId = draftId,
+            Platform = "Bluesky",
+            Stage = PlatformThreadStage.Draft,
+            Content = "Hello Bluesky"
+        });
+        db.Accounts.Add(new Account
+        {
+            Id = Guid.NewGuid(),
+            UserId = userId,
+            Platform = "Bluesky",
+            Handle = "tester.bsky.social",
+            CredentialsEncrypted = "encrypted"
+        });
+        await db.SaveChangesAsync();
+
+        var stubPublisher = new StubPublisher();
+        var resolver = new StubPublisherResolver(stubPublisher);
+        var replyResolver = new StubReplyTargetResolver(new BlueskyReplyTargetResolutionResult(false, null, null, null, null, null, null, null, null, "not used"));
+        var validator = new BlueskyContentValidator();
+        var tool = new PublishPlatformTool(db, resolver, validator, replyResolver, publishLockService: new ZeroTimeoutContendedLockService());
+
+        var result = await tool.ExecuteAsync(new PublishPlatformArgs("Bluesky"), SocialWorker.Api.Features.Chat.Models.ToolExecutionContext.Create(userId, draftId));
+
+        Assert.False(result.Success);
+        Assert.Contains("already in progress", result.Error ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, stubPublisher.CallCount);
+    }
+
+    private sealed class ZeroTimeoutContendedLockService : SocialWorker.Api.Features.Publishing.Resilience.IPublishLockService
+    {
+        public Task<IDisposable?> TryAcquireLockAsync(Guid threadId, TimeSpan timeout, CancellationToken ct = default)
+        {
+            return Task.FromResult<IDisposable?>(null);
+        }
+    }
+
     private sealed class StubDraftValidatorResolver : SocialWorker.Api.Features.Publishing.Validation.IDraftValidatorResolver
     {
         private readonly SocialWorker.Api.Features.Publishing.Validation.IDraftValidator _validator;

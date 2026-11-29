@@ -204,6 +204,32 @@ public sealed class PublishingEndpointTests : SqliteTestBase
         Assert.False(_publisher.WasCalled);
     }
 
+    [Fact]
+    public async Task PublishThread_WhenActiveBackgroundTaskExists_ReturnsConflict()
+    {
+        var (draft, thread, _) = await CreateTestDataAsync(PlatformThreadStage.Scheduled);
+        _db.BackgroundTasks.Add(BackgroundTask.Create(
+            "publish-thread",
+            new { DraftId = draft.Id, ThreadId = thread.Id },
+            SocialWorker.Api.Features.BackgroundTasks.Models.EnqueueTaskOptions.WithDeduplication($"publish-thread:{thread.Id}")));
+        await _db.SaveChangesAsync();
+
+        var result = await PublishingEndpoint.PublishThreadAsync(
+            _principal,
+            _db,
+            _resolver,
+            _validationService,
+            _outcomeRecorder,
+            _lockService,
+            draft.Id,
+            thread.Id,
+            CancellationToken.None);
+
+        var conflictResult = Assert.IsType<Conflict<ApiErrorResponse>>(result);
+        Assert.Equal("A publishing operation is already queued or in progress for this thread.", conflictResult.Value?.Error);
+        Assert.False(_publisher.WasCalled);
+    }
+
     private sealed class StubPublisherResolver : IPublisherResolver
     {
         private readonly IPublisher _publisher;

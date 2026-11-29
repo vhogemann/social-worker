@@ -8,8 +8,10 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using SocialWorker.Api.Data;
 using SocialWorker.Api.Data.Entities;
+using SocialWorker.Api.Features.BackgroundTasks.Models;
 using SocialWorker.Api.Features.Publishing;
 using SocialWorker.Api.Features.Publishing.Bluesky;
+using SocialWorker.Api.Features.Publishing.Resilience;
 using SocialWorker.Api.Features.Publishing.Validation;
 using SocialWorker.Api.Infrastructure.Platforms;
 using SocialWorker.Api.Infrastructure.Tags;
@@ -42,19 +44,22 @@ public class PublishPlatformTool : ChatToolBase<PublishPlatformArgs, PublishPlat
     private readonly BlueskyContentValidator _blueskyContentValidator;
     private readonly IBlueskyReplyTargetResolver _replyTargetResolver;
     private readonly IDraftValidatorResolver? _draftValidatorResolver;
+    private readonly IPublishLockService? _publishLockService;
 
     public PublishPlatformTool(
         AppDbContext db,
         IPublisherResolver publisherResolver,
         BlueskyContentValidator blueskyContentValidator,
         IBlueskyReplyTargetResolver replyTargetResolver,
-        IDraftValidatorResolver? draftValidatorResolver = null)
+        IDraftValidatorResolver? draftValidatorResolver = null,
+        IPublishLockService? publishLockService = null)
     {
         _db = db;
         _publisherResolver = publisherResolver;
         _blueskyContentValidator = blueskyContentValidator;
         _replyTargetResolver = replyTargetResolver;
         _draftValidatorResolver = draftValidatorResolver;
+        _publishLockService = publishLockService;
     }
 
     public override string Name => "publish";
@@ -114,6 +119,16 @@ public class PublishPlatformTool : ChatToolBase<PublishPlatformArgs, PublishPlat
             }
         }
 
+        using var lockHandle = _publishLockService != null
+            ? await _publishLockService.TryAcquireLockAsync(thread.Id, TimeSpan.FromSeconds(30), context.CancellationToken)
+            : null;
+        if (_publishLockService != null && lockHandle == null)
+        {
+            return new PublishPlatformToolResult(false, "A publishing operation is already in progress for this thread.", Error: "A publishing operation is already in progress for this thread.");
+        }
+
+        await _db.Entry(thread).ReloadAsync(context.CancellationToken);
+
         if (thread.Stage == PlatformThreadStage.Sent)
         {
             var existingPosts = await _db.Posts
@@ -135,6 +150,17 @@ public class PublishPlatformTool : ChatToolBase<PublishPlatformArgs, PublishPlat
                 $"Thread for platform '{platform}' is already published.",
                 Posts: postResults
             );
+        }
+
+        var dedupKey = $"publish-thread:{thread.Id}";
+        var hasActiveTask = await _db.BackgroundTasks
+            .AsNoTracking()
+            .AnyAsync(t => t.DeduplicationKey == dedupKey &&
+                (t.Status == BackgroundTaskStatus.Pending || t.Status == BackgroundTaskStatus.Running),
+                context.CancellationToken);
+        if (hasActiveTask)
+        {
+            return new PublishPlatformToolResult(false, "A publishing operation is already queued or in progress for this thread.", Error: "A publishing operation is already queued or in progress for this thread.");
         }
 
         Account? account = null;
@@ -206,7 +232,7 @@ public class PublishPlatformTool : ChatToolBase<PublishPlatformArgs, PublishPlat
         var result = await publisher.PublishAsync(thread, account, context.CancellationToken);
 
         var outcomeRecorder = new SocialWorker.Api.Features.Publishing.Resilience.PublishOutcomeRecorder(_db);
-        await outcomeRecorder.RecordOutcomeAsync(thread, result, context.CancellationToken);
+        await outcomeRecorder.RecordOutcomeAsync(thread, result, CancellationToken.None);
 
         if (result.Success)
         {

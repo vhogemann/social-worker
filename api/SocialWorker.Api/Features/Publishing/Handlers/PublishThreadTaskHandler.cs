@@ -14,6 +14,7 @@ using SocialWorker.Api.Features.Publishing.Models;
 using SocialWorker.Api.Features.Publishing.Resilience;
 using SocialWorker.Api.Features.Publishing.Validation;
 using SocialWorker.Api.Infrastructure.Platforms;
+using SocialWorker.Api.Infrastructure.Tags;
 
 namespace SocialWorker.Api.Features.Publishing.Handlers;
 
@@ -100,7 +101,7 @@ public sealed class PublishThreadTaskHandler : BackgroundTaskHandlerBase<Publish
             : thread.Platform;
 
         Account? account = null;
-        var requestedAccountId = payload.AccountId ?? thread.AccountId;
+        var requestedAccountId = payload.AccountId ?? thread.AccountId ?? thread.Draft?.TargetAccountId;
         if (requestedAccountId.HasValue)
         {
             account = await _db.Accounts.FirstOrDefaultAsync(
@@ -122,19 +123,21 @@ public sealed class PublishThreadTaskHandler : BackgroundTaskHandlerBase<Publish
             }
             else if (matchingAccounts.Count > 1)
             {
-                var err = $"Multiple accounts found for platform '{thread.Platform}'. Please specify 'accountId'.";
-                thread.LastPublishError = err;
-                await _db.SaveChangesAsync(ct);
-                return TaskResult.Fatal(err);
+                var defaultAccount = matchingAccounts.FirstOrDefault(a => TagHelper.HasTag(a.Tags, "default"));
+                if (defaultAccount != null)
+                {
+                    account = defaultAccount;
+                }
+                else
+                {
+                    return await FailThreadAsync(thread, $"Multiple accounts found for platform '{thread.Platform}'. Please specify 'accountId'.");
+                }
             }
         }
 
         if (account == null)
         {
-            var err = $"No connected account found for platform: {thread.Platform}";
-            thread.LastPublishError = err;
-            await _db.SaveChangesAsync(ct);
-            return TaskResult.Fatal(err);
+            return await FailThreadAsync(thread, $"No connected account found for platform: {thread.Platform}");
         }
 
         thread.AccountId = account.Id;
@@ -164,9 +167,7 @@ public sealed class PublishThreadTaskHandler : BackgroundTaskHandlerBase<Publish
 
         if (validationError != null)
         {
-            thread.LastPublishError = validationError;
-            await _db.SaveChangesAsync(ct);
-            return TaskResult.Fatal(validationError);
+            return await FailThreadAsync(thread, validationError);
         }
 
         if (_replyTargetResolver != null && string.Equals(thread.Platform, "Bluesky", StringComparison.OrdinalIgnoreCase))
@@ -180,10 +181,7 @@ public sealed class PublishThreadTaskHandler : BackgroundTaskHandlerBase<Publish
                 var resolved = await _replyTargetResolver.ResolveAsync(metadata.ReplyParentUrl, ct);
                 if (!resolved.Success)
                 {
-                    var err = $"Draft reply target could not be revalidated: {resolved.Error ?? "unknown error"}";
-                    thread.LastPublishError = err;
-                    await _db.SaveChangesAsync(ct);
-                    return TaskResult.Fatal(err);
+                    return await FailThreadAsync(thread, $"Draft reply target could not be revalidated: {resolved.Error ?? "unknown error"}");
                 }
 
                 if (!string.Equals(resolved.ReplyRootUri, metadata.ReplyRootUri, StringComparison.Ordinal)
@@ -191,10 +189,7 @@ public sealed class PublishThreadTaskHandler : BackgroundTaskHandlerBase<Publish
                     || !string.Equals(resolved.ReplyParentUri, metadata.ReplyParentUri, StringComparison.Ordinal)
                     || !string.Equals(resolved.ReplyParentCid, metadata.ReplyParentCid, StringComparison.Ordinal))
                 {
-                    var err = "Draft reply target metadata no longer matches the referenced Bluesky post. Please create a new draft reply target.";
-                    thread.LastPublishError = err;
-                    await _db.SaveChangesAsync(ct);
-                    return TaskResult.Fatal(err);
+                    return await FailThreadAsync(thread, "Draft reply target metadata no longer matches the referenced Bluesky post. Please create a new draft reply target.");
                 }
             }
         }
@@ -202,14 +197,31 @@ public sealed class PublishThreadTaskHandler : BackgroundTaskHandlerBase<Publish
         var publisher = _publisherResolver.Resolve(normalizedPlatform) ?? _publisherResolver.Resolve(thread.Platform);
         if (publisher == null)
         {
-            var err = $"No publisher configured for platform: {thread.Platform}";
-            thread.LastPublishError = err;
-            await _db.SaveChangesAsync(ct);
-            return TaskResult.Fatal(err);
+            return await FailThreadAsync(thread, $"No publisher configured for platform: {thread.Platform}");
         }
 
-        var publishResult = await publisher.PublishAsync(thread, account, ct);
-        await _outcomeRecorder.RecordOutcomeAsync(thread, publishResult, ct);
+        PublishResult publishResult;
+        using (var heartbeatCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        {
+            var heartbeatTask = RunLeaseHeartbeatAsync(context, heartbeatCts.Token);
+            try
+            {
+                publishResult = await publisher.PublishAsync(thread, account, ct);
+            }
+            finally
+            {
+                heartbeatCts.Cancel();
+                try
+                {
+                    await heartbeatTask;
+                }
+                catch (OperationCanceledException)
+                {
+                }
+            }
+        }
+
+        await _outcomeRecorder.RecordOutcomeAsync(thread, publishResult, CancellationToken.None);
 
         if (publishResult.Success)
         {
@@ -222,9 +234,28 @@ public sealed class PublishThreadTaskHandler : BackgroundTaskHandlerBase<Publish
             var retryDelay = TimeSpan.FromMinutes(2 * Math.Max(1, context.AttemptCount));
             return TaskResult.Retry(retryDelay, errorMessage);
         }
-        else
+
+        return await FailThreadAsync(thread, errorMessage);
+    }
+
+    private async Task<TaskResult> FailThreadAsync(PlatformThread thread, string errorMessage)
+    {
+        if (thread.Stage == PlatformThreadStage.Scheduled)
         {
-            return TaskResult.Fatal(errorMessage);
+            thread.Stage = PlatformThreadStage.Draft;
+        }
+        thread.LastPublishError = errorMessage;
+        thread.UpdatedAt = DateTime.UtcNow;
+        await _db.SaveChangesAsync(CancellationToken.None);
+        return TaskResult.Fatal(errorMessage);
+    }
+
+    private static async Task RunLeaseHeartbeatAsync(ITaskExecutionContext context, CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            await Task.Delay(TimeSpan.FromMinutes(3), ct);
+            await context.ExtendLockAsync(TimeSpan.FromMinutes(5), ct);
         }
     }
 }

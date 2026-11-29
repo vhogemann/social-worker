@@ -22,6 +22,17 @@ public class TestBackgroundTaskQueue : IBackgroundTaskQueue
         EnqueueTaskOptions? options = null,
         CancellationToken ct = default)
     {
+        if (!string.IsNullOrWhiteSpace(options?.DeduplicationKey))
+        {
+            var existing = _tasks.FirstOrDefault(t =>
+                t.DeduplicationKey == options.DeduplicationKey &&
+                (t.Status == BackgroundTaskStatus.Pending || t.Status == BackgroundTaskStatus.Running));
+            if (existing != null)
+            {
+                return Task.FromResult(existing.Id);
+            }
+        }
+
         var task = BackgroundTask.Create(taskType, payload, options);
         _tasks.Add(task);
         return Task.FromResult(task.Id);
