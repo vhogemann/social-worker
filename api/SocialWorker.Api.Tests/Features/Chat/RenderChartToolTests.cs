@@ -4,6 +4,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using SocialWorker.Api.Data.Entities;
+using SocialWorker.Api.Features.Charts.Datasources.Models;
+using SocialWorker.Api.Features.Charts.Datasources.Services;
 using SocialWorker.Api.Features.Charts.Models;
 using SocialWorker.Api.Features.Charts.Services;
 using SocialWorker.Api.Features.Chat.Models;
@@ -92,5 +94,49 @@ public sealed class RenderChartToolTests : SqliteTestBase
 
         Assert.False(result.Success);
         Assert.Contains("required", result.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private sealed class StubOrchestrator : IChartDatasourceOrchestrator
+    {
+        public IReadOnlyList<DatasourceDescriptor> ListDatasources() => Array.Empty<DatasourceDescriptor>();
+
+        public Task<DatasourceResolutionResult> ResolveAsync(ChartDatasourceSpec spec, CancellationToken ct = default) =>
+            Task.FromResult(DatasourceResolutionResult.Ok(new ResolvedChartData(
+                "line",
+                "USD to BRL Exchange Rate (1Y)",
+                "1 USD in BRL • Source: Frankfurter (ECB)",
+                new[] { "Jan", "Jun" },
+                new[] { new ChartDataset("USD/BRL", new[] { 5.01, 5.19 }) },
+                "Frankfurter (ECB)")));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_WithDatasourceOnly_ResolvesAndAttachesChart()
+    {
+        using var db = CreateDbContext();
+        db.Database.EnsureCreated();
+
+        var user = new AppUser { Id = Guid.NewGuid(), Username = "user", Email = "u@test.com", PasswordHash = "p" };
+        db.Users.Add(user);
+        var draft = new Draft { Id = Guid.NewGuid(), Title = "Draft", Content = "Content", UserId = user.Id };
+        db.Drafts.Add(draft);
+        await db.SaveChangesAsync();
+
+        var imageEngine = new FakeImageEngineClient();
+        var storage = new FileStorageProvider();
+        var mediaService = new MediaService(db, imageEngine, storage);
+        var chartService = new ChartService(imageEngine, mediaService, NullLogger<ChartService>.Instance, new StubOrchestrator());
+        var tool = new RenderChartTool(chartService);
+
+        Assert.True(tool.Parameters.TryGetProperty("properties", out var props));
+        Assert.True(props.TryGetProperty("datasource", out _));
+
+        var args = new RenderChartArgs(Datasource: new ChartDatasourceSpec(Datasource: "fx_rate", BaseCurrency: "USD", TargetCurrency: "BRL", Range: "1y"));
+        var context = ToolExecutionContext.Create(user.Id, draft.Id);
+        var result = await tool.ExecuteAsync(args, context);
+
+        Assert.True(result.Success);
+        Assert.NotNull(result.MediaAssetId);
+        Assert.Contains("USD to BRL Exchange Rate (1Y)", result.MarkdownTag);
     }
 }

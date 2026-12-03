@@ -10,6 +10,9 @@ using Microsoft.Extensions.Logging.Abstractions;
 using SocialWorker.Api.Data;
 using SocialWorker.Api.Data.Entities;
 using SocialWorker.Api.Features.BackgroundTasks.Models;
+using SocialWorker.Api.Features.Charts.Datasources.Models;
+using SocialWorker.Api.Features.Charts.Datasources.Services;
+using SocialWorker.Api.Features.Charts.Models;
 using SocialWorker.Api.Features.Charts.Services;
 using SocialWorker.Api.Features.Drafts;
 using SocialWorker.Api.Features.Feeds;
@@ -80,7 +83,8 @@ public sealed class McpServerTests : SqliteTestBase
         var postService = new ReplyAgentPostService(db, postResolver, taskQueue);
         var imageEngine = new FakeImageEngineClient();
         var mediaService = new MediaService(db, imageEngine, storage);
-        var chartService = new ChartService(imageEngine, mediaService, NullLogger<ChartService>.Instance);
+        var datasourceOrchestrator = new StubChartDatasourceOrchestrator();
+        var chartService = new ChartService(imageEngine, mediaService, NullLogger<ChartService>.Instance, datasourceOrchestrator);
         var diagramService = new SocialWorker.Api.Features.Diagrams.Services.DiagramService(
             imageEngine,
             mediaService,
@@ -105,7 +109,8 @@ public sealed class McpServerTests : SqliteTestBase
             mediaService: mediaService,
             imageEngineClient: imageEngine,
             chartService: chartService,
-            diagramService: diagramService);
+            diagramService: diagramService,
+            chartDatasourceOrchestrator: datasourceOrchestrator);
 
         var resourceRegistry = new McpResourceRegistry(db, draftsService, mediaService);
         var server = new McpServer(toolRegistry, resourceRegistry);
@@ -1247,9 +1252,10 @@ public sealed class McpServerTests : SqliteTestBase
         var json = JsonSerializer.Serialize(response.Result);
         using var doc = JsonDocument.Parse(json);
         var tools = doc.RootElement.GetProperty("tools").EnumerateArray().ToList();
-        Assert.Equal(81, tools.Count);
+        Assert.Equal(82, tools.Count);
 
         var toolNames = tools.Select(t => t.GetProperty("name").GetString()!).ToHashSet();
+        Assert.Contains("list_chart_datasources", toolNames);
         Assert.Contains("tag_entity", toolNames);
         Assert.Contains("search_sources", toolNames);
         Assert.Contains("preview_draft", toolNames);
@@ -2094,6 +2100,87 @@ public sealed class McpServerTests : SqliteTestBase
 
         var assetCount = await db.MediaAssets.CountAsync(m => m.DraftId == draft.Id);
         Assert.Equal(1, assetCount);
+    }
+
+    [Fact]
+    public async Task Tools_ListChartDatasources_ReturnsRegisteredDescriptors()
+    {
+        var (server, user, _) = CreateTestServer();
+        var callArgs = JsonDocument.Parse("""
+        {
+            "name": "list_chart_datasources",
+            "arguments": {}
+        }
+        """).RootElement;
+
+        var resp = await server.HandleRequestAsync(new McpRequest("2.0", 881, "tools/call", callArgs), user.Id, CancellationToken.None);
+        Assert.NotNull(resp);
+        var result = Assert.IsType<McpToolCallResult>(resp!.Result);
+        Assert.False(result.IsError);
+
+        using var doc = JsonDocument.Parse(result.Content[0].Text);
+        Assert.True(doc.RootElement.GetProperty("success").GetBoolean());
+        var list = doc.RootElement.GetProperty("datasources").EnumerateArray().ToList();
+        Assert.Contains(list, d => d.GetProperty("id").GetString() == "stock_price");
+    }
+
+    [Fact]
+    public async Task Tools_RenderChart_WithDatasourceSpec_ResolvesAndAttachesChart()
+    {
+        var (server, user, db) = CreateTestServer();
+        var draft = Draft.Create(user.Id, "Stock Draft", "Content", SocialPlatform.Bluesky);
+        db.Drafts.Add(draft);
+        await db.SaveChangesAsync();
+
+        var callArgs = JsonDocument.Parse($$"""
+        {
+            "name": "render_chart",
+            "arguments": {
+                "draftId": "{{draft.Id}}",
+                "datasource": {
+                    "datasource": "stock_price",
+                    "ticker": "NVDA",
+                    "range": "6mo"
+                },
+                "theme": "dark"
+            }
+        }
+        """).RootElement;
+
+        var resp = await server.HandleRequestAsync(new McpRequest("2.0", 882, "tools/call", callArgs), user.Id, CancellationToken.None);
+        Assert.NotNull(resp);
+        var result = Assert.IsType<McpToolCallResult>(resp!.Result);
+        Assert.False(result.IsError);
+
+        using var doc = JsonDocument.Parse(result.Content[0].Text);
+        Assert.True(doc.RootElement.GetProperty("success").GetBoolean());
+        var tag = doc.RootElement.GetProperty("markdownTag").GetString();
+        Assert.NotNull(tag);
+        Assert.Contains("NVDA Stock Price", tag);
+    }
+
+    private sealed class StubChartDatasourceOrchestrator : IChartDatasourceOrchestrator
+    {
+        public IReadOnlyList<DatasourceDescriptor> ListDatasources() => new[]
+        {
+            new DatasourceDescriptor(
+                "stock_price",
+                "Stock & Index Prices",
+                "Stock close prices",
+                "line",
+                new[] { "ticker", "range" },
+                new Dictionary<string, string>(),
+                new { datasource = "stock_price", ticker = "NVDA" })
+        };
+
+        public Task<DatasourceResolutionResult> ResolveAsync(ChartDatasourceSpec spec, CancellationToken ct = default) =>
+            Task.FromResult(DatasourceResolutionResult.Ok(new ResolvedChartData(
+                "line",
+                "NVDA Stock Price (6MO)",
+                "USD • Source: Yahoo Finance",
+                new[] { "Jan 02", "Jun 15" },
+                new[] { new ChartDataset("NVDA", new[] { 120.0, 148.0 }) },
+                "Yahoo Finance")));
     }
 
     [Fact]

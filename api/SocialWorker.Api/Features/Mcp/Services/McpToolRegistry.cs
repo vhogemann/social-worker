@@ -11,6 +11,8 @@ using SocialWorker.Api.Data;
 using SocialWorker.Api.Data.Entities;
 using SocialWorker.Api.Features.BackgroundTasks.Abstractions;
 using SocialWorker.Api.Features.BackgroundTasks.Models;
+using SocialWorker.Api.Features.Charts.Datasources.Models;
+using SocialWorker.Api.Features.Charts.Datasources.Services;
 using SocialWorker.Api.Features.Charts.Models;
 using SocialWorker.Api.Features.Charts.Services;
 using SocialWorker.Api.Features.Diagrams.Models;
@@ -75,6 +77,7 @@ public sealed class McpToolRegistry
     private readonly ImageGenerationService? _imageGenerationService;
     private readonly TemplateGeneratorService? _templateGeneratorService;
     private readonly ChartService? _chartService;
+    private readonly IChartDatasourceOrchestrator? _chartDatasourceOrchestrator;
     private readonly DiagramService? _diagramService;
     private readonly IAppUrlResolver? _urlResolver;
 
@@ -108,7 +111,8 @@ public sealed class McpToolRegistry
         TemplateGeneratorService? templateGeneratorService = null,
         ChartService? chartService = null,
         IAppUrlResolver? urlResolver = null,
-        DiagramService? diagramService = null)
+        DiagramService? diagramService = null,
+        IChartDatasourceOrchestrator? chartDatasourceOrchestrator = null)
     {
         _db = db;
         _draftsService = draftsService;
@@ -138,6 +142,7 @@ public sealed class McpToolRegistry
         _imageGenerationService = imageGenerationService;
         _templateGeneratorService = templateGeneratorService;
         _chartService = chartService;
+        _chartDatasourceOrchestrator = chartDatasourceOrchestrator;
         _diagramService = diagramService;
         _urlResolver = urlResolver;
     }
@@ -152,6 +157,7 @@ public sealed class McpToolRegistry
     private ImageGenerationService? ResolveImageGenerationService() => _imageGenerationService ?? _serviceProvider?.GetService<ImageGenerationService>();
     private TemplateGeneratorService? ResolveTemplateGeneratorService() => _templateGeneratorService ?? _serviceProvider?.GetService<TemplateGeneratorService>();
     private ChartService? ResolveChartService() => _chartService ?? _serviceProvider?.GetService<ChartService>();
+    private IChartDatasourceOrchestrator? ResolveChartDatasourceOrchestrator() => _chartDatasourceOrchestrator ?? _serviceProvider?.GetService<IChartDatasourceOrchestrator>();
     private DiagramService? ResolveDiagramService() => _diagramService ?? _serviceProvider?.GetService<DiagramService>();
 
     private IAppUrlResolver ResolveUrlResolver()
@@ -881,13 +887,41 @@ public sealed class McpToolRegistry
                 "required": ["draftId"]
             }
             """)),
-            new("render_chart", "Renders statistical or numerical data into a high-DPI social media chart image (Bar, Horizontal Bar, Line, Area, or Doughnut/Pie) and attaches it to a draft as a media asset.", CreateSchema("""
+            new("list_chart_datasources", "Lists available open chart data sources (stock_price, fx_rate, world_bank, owid_chart), their accepted parameters, indicator/slug aliases, and example payloads for use with render_chart.", CreateSchema("""
+            {
+                "type": "object",
+                "properties": {}
+            }
+            """)),
+            new("render_chart", "Renders statistical or numerical data into a high-DPI social media chart image (Bar, Horizontal Bar, Line, Area, or Doughnut/Pie) and attaches it to a draft as a media asset. Accepts either explicit type/labels/datasets OR a live open datasource spec (stock_price, fx_rate, world_bank, owid_chart).", CreateSchema("""
             {
                 "type": "object",
                 "properties": {
                     "draftId": { "type": "string", "description": "The UUID of the draft to attach the generated chart to." },
-                    "type": { "type": "string", "enum": ["bar", "horizontal_bar", "line", "area", "doughnut", "pie"], "description": "Chart type. Use 'bar', 'horizontal_bar', 'line', 'area', 'doughnut', or 'pie'." },
-                    "labels": { "type": "array", "items": { "type": "string" }, "description": "Category or time period labels along the primary axis." },
+                    "datasource": {
+                        "type": "object",
+                        "description": "Optional live open datasource specification instead of manual labels/datasets.",
+                        "properties": {
+                            "datasource": { "type": "string", "enum": ["stock_price", "fx_rate", "world_bank", "owid_chart"], "description": "Open datasource ID." },
+                            "ticker": { "type": "string", "description": "Single ticker for stock_price (e.g. NVDA, PETR4.SA, ^GSPC)." },
+                            "tickers": { "type": "array", "items": { "type": "string" }, "description": "Multiple tickers to compare for stock_price." },
+                            "base": { "type": "string", "description": "Base ISO3 currency for fx_rate (default USD)." },
+                            "target": { "type": "string", "description": "Target ISO3 currency for fx_rate (e.g. BRL, EUR)." },
+                            "targets": { "type": "array", "items": { "type": "string" }, "description": "Multiple target currencies for fx_rate." },
+                            "indicator": { "type": "string", "description": "World Bank alias (inflation, gdp, gdp_per_capita, gdp_growth, unemployment, population, co2_per_capita, internet_users, life_expectancy) or WDI code." },
+                            "slug": { "type": "string", "description": "OWID Grapher slug or alias (co2_emissions, life_expectancy, renewable_electricity, solar_pv_prices, internet_users, gdp_per_capita)." },
+                            "countries": { "type": "array", "items": { "type": "string" }, "description": "ISO3 country codes for world_bank or owid_chart." },
+                            "range": { "type": "string", "enum": ["1mo", "3mo", "6mo", "1y", "2y", "5y", "ytd"], "description": "Time range for stock_price and fx_rate (default 6mo)." },
+                            "startYear": { "type": "integer", "description": "Optional start year for world_bank or owid_chart." },
+                            "endYear": { "type": "integer", "description": "Optional end year for world_bank or owid_chart." },
+                            "normalize": { "type": "boolean", "description": "Normalize series to % change from start of window." },
+                            "mode": { "type": "string", "enum": ["timeseries", "latest_bar"], "description": "Display mode for world_bank or owid_chart (default timeseries)." },
+                            "column": { "type": "string", "description": "Optional metric column for multi-column owid_chart datasets." }
+                        },
+                        "required": ["datasource"]
+                    },
+                    "type": { "type": "string", "enum": ["bar", "horizontal_bar", "line", "area", "doughnut", "pie"], "description": "Chart type. Required for manual data; optional override when using datasource." },
+                    "labels": { "type": "array", "items": { "type": "string" }, "description": "Category or time period labels along the primary axis (required when datasource is omitted)." },
                     "datasets": {
                         "type": "array",
                         "items": {
@@ -901,15 +935,15 @@ public sealed class McpToolRegistry
                             },
                             "required": ["data"]
                         },
-                        "description": "Data series to plot."
+                        "description": "Data series to plot (required when datasource is omitted)."
                     },
-                    "title": { "type": "string", "description": "Chart card header title." },
+                    "title": { "type": "string", "description": "Chart card header title (optional override when using datasource)." },
                     "subtitle": { "type": "string", "description": "Optional subtitle or source note." },
                     "theme": { "type": "string", "enum": ["dark", "light"], "description": "Visual theme. Defaults to dark." },
                     "aspectRatio": { "type": "string", "enum": ["16:9", "1:1", "4:5"], "description": "Target social aspect ratio. Defaults to 16:9." },
                     "cardStyle": { "type": "boolean", "description": "Whether to wrap in a styled social card container. Defaults to true." }
                 },
-                "required": ["draftId", "type", "labels", "datasets"]
+                "required": ["draftId"]
             }
             """)),
             new("render_diagram", "Renders Mermaid diagram syntax (flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram) into a high-DPI social media image and attaches it to a draft as a media asset.", CreateSchema("""
@@ -1200,6 +1234,7 @@ public sealed class McpToolRegistry
                 "render_template" => await HandleRenderTemplateAsync(userId, args, ct),
                 "generate_image" => await HandleGenerateImageAsync(userId, args, ct),
                 "render_code_blocks" => await HandleRenderCodeBlocksAsync(userId, args, ct),
+                "list_chart_datasources" => HandleListChartDatasources(),
                 "render_chart" => await HandleRenderChartAsync(userId, args, ct),
                 "render_diagram" => await HandleRenderDiagramAsync(userId, args, ct),
                 "search_images" => await HandleSearchImagesAsync(args, ct),
@@ -4782,63 +4817,153 @@ public sealed class McpToolRegistry
         }, JsonOptions));
     }
 
+    private McpToolCallResult HandleListChartDatasources()
+    {
+        var orchestrator = ResolveChartDatasourceOrchestrator();
+        if (orchestrator == null)
+            return TextError("Chart datasources are not configured.");
+
+        var datasources = orchestrator.ListDatasources();
+        return TextResult(JsonSerializer.Serialize(new
+        {
+            success = true,
+            datasources
+        }, JsonOptions));
+    }
+
+    private static ChartDatasourceSpec? ParseChartDatasourceSpec(JsonElement dsProp)
+    {
+        if (dsProp.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        string? GetStr(string name) =>
+            dsProp.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;
+
+        IReadOnlyList<string>? GetStrList(string name)
+        {
+            if (!dsProp.TryGetProperty(name, out var p) || p.ValueKind != JsonValueKind.Array)
+            {
+                return null;
+            }
+            return p.EnumerateArray()
+                .Where(x => x.ValueKind == JsonValueKind.String)
+                .Select(x => x.GetString() ?? string.Empty)
+                .ToList();
+        }
+
+        int? GetInt(string name) =>
+            dsProp.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.Number && p.TryGetInt32(out var v) ? v : null;
+
+        bool? GetBool(string name) =>
+            dsProp.TryGetProperty(name, out var p) && (p.ValueKind == JsonValueKind.True || p.ValueKind == JsonValueKind.False)
+                ? p.GetBoolean()
+                : null;
+
+        var id = GetStr("datasource") ?? GetStr("name") ?? GetStr("id");
+
+        return new ChartDatasourceSpec(
+            Datasource: id,
+            Ticker: GetStr("ticker"),
+            Tickers: GetStrList("tickers"),
+            BaseCurrency: GetStr("base"),
+            TargetCurrency: GetStr("target"),
+            TargetCurrencies: GetStrList("targets"),
+            Indicator: GetStr("indicator"),
+            Slug: GetStr("slug"),
+            Countries: GetStrList("countries"),
+            Range: GetStr("range"),
+            StartYear: GetInt("startYear"),
+            EndYear: GetInt("endYear"),
+            Normalize: GetBool("normalize"),
+            Mode: GetStr("mode"),
+            Column: GetStr("column"));
+    }
+
     private async Task<McpToolCallResult> HandleRenderChartAsync(Guid userId, JsonElement args, CancellationToken ct)
     {
         if (!args.TryGetProperty("draftId", out var dProp) || !Guid.TryParse(dProp.GetString(), out var draftId))
             return TextError("draftId must be a valid UUID.");
 
-        if (!args.TryGetProperty("type", out var tProp) || string.IsNullOrWhiteSpace(tProp.GetString()))
-            return TextError("type is required.");
-
-        if (!args.TryGetProperty("labels", out var lProp) || lProp.ValueKind != JsonValueKind.Array)
-            return TextError("labels array is required.");
-
-        if (!args.TryGetProperty("datasets", out var dsProp) || dsProp.ValueKind != JsonValueKind.Array)
-            return TextError("datasets array is required.");
-
-        var labels = new List<string>();
-        foreach (var l in lProp.EnumerateArray())
+        ChartDatasourceSpec? datasource = null;
+        if (args.TryGetProperty("datasource", out var datasourceProp) && datasourceProp.ValueKind != JsonValueKind.Null)
         {
-            labels.Add(l.GetString() ?? "");
+            if (datasourceProp.ValueKind != JsonValueKind.Object)
+                return TextError("datasource must be a JSON object.");
+
+            datasource = ParseChartDatasourceSpec(datasourceProp);
+            if (datasource == null || string.IsNullOrWhiteSpace(datasource.Datasource))
+                return TextError("datasource.datasource is required.");
         }
 
-        var datasets = new List<ChartDataset>();
-        foreach (var ds in dsProp.EnumerateArray())
+        string? type = args.TryGetProperty("type", out var tProp) && tProp.ValueKind == JsonValueKind.String
+            ? tProp.GetString()
+            : null;
+
+        List<string>? labels = null;
+        if (args.TryGetProperty("labels", out var lProp) && lProp.ValueKind == JsonValueKind.Array)
         {
-            var dsLabel = ds.TryGetProperty("label", out var lab) ? lab.GetString() : null;
-            var data = new List<double>();
-            if (ds.TryGetProperty("data", out var dArray) && dArray.ValueKind == JsonValueKind.Array)
+            labels = new List<string>();
+            foreach (var l in lProp.EnumerateArray())
             {
-                foreach (var num in dArray.EnumerateArray())
-                {
-                    data.Add(num.GetDouble());
-                }
+                labels.Add(l.GetString() ?? "");
             }
+        }
 
-            object? bg = null;
-            if (ds.TryGetProperty("backgroundColor", out var bgProp))
+        List<ChartDataset>? datasets = null;
+        if (args.TryGetProperty("datasets", out var dsProp) && dsProp.ValueKind == JsonValueKind.Array)
+        {
+            datasets = new List<ChartDataset>();
+            foreach (var ds in dsProp.EnumerateArray())
             {
-                if (bgProp.ValueKind == JsonValueKind.Array)
+                var dsLabel = ds.TryGetProperty("label", out var lab) ? lab.GetString() : null;
+                var data = new List<double>();
+                if (ds.TryGetProperty("data", out var dArray) && dArray.ValueKind == JsonValueKind.Array)
                 {
-                    bg = bgProp.EnumerateArray().Select(x => x.GetString() ?? "").ToList();
+                    foreach (var num in dArray.EnumerateArray())
+                    {
+                        data.Add(num.GetDouble());
+                    }
                 }
-                else if (bgProp.ValueKind == JsonValueKind.String)
+
+                object? bg = null;
+                if (ds.TryGetProperty("backgroundColor", out var bgProp))
                 {
-                    bg = bgProp.GetString();
+                    if (bgProp.ValueKind == JsonValueKind.Array)
+                    {
+                        bg = bgProp.EnumerateArray().Select(x => x.GetString() ?? "").ToList();
+                    }
+                    else if (bgProp.ValueKind == JsonValueKind.String)
+                    {
+                        bg = bgProp.GetString();
+                    }
                 }
+
+                object? border = null;
+                if (ds.TryGetProperty("borderColor", out var bProp) && bProp.ValueKind == JsonValueKind.String)
+                {
+                    border = bProp.GetString();
+                }
+
+                bool? fill = ds.TryGetProperty("fill", out var fProp) && (fProp.ValueKind == JsonValueKind.True || fProp.ValueKind == JsonValueKind.False)
+                    ? fProp.GetBoolean()
+                    : null;
+
+                datasets.Add(new ChartDataset(dsLabel, data, bg, border, fill));
             }
+        }
 
-            object? border = null;
-            if (ds.TryGetProperty("borderColor", out var bProp) && bProp.ValueKind == JsonValueKind.String)
-            {
-                border = bProp.GetString();
-            }
+        if (datasource == null)
+        {
+            if (string.IsNullOrWhiteSpace(type))
+                return TextError("type is required when datasource is not provided.");
 
-            bool? fill = ds.TryGetProperty("fill", out var fProp) && (fProp.ValueKind == JsonValueKind.True || fProp.ValueKind == JsonValueKind.False)
-                ? fProp.GetBoolean()
-                : null;
+            if (labels == null)
+                return TextError("labels array is required when datasource is not provided.");
 
-            datasets.Add(new ChartDataset(dsLabel, data, bg, border, fill));
+            if (datasets == null)
+                return TextError("datasets array is required when datasource is not provided.");
         }
 
         var title = args.TryGetProperty("title", out var titleProp) ? titleProp.GetString() : null;
@@ -4852,14 +4977,15 @@ public sealed class McpToolRegistry
             return TextError("ChartService is not configured.");
 
         var request = new ChartRenderRequest(
-            tProp.GetString()!,
+            type,
             labels,
             datasets,
             title,
             subtitle,
             theme ?? "dark",
             aspectRatio ?? "16:9",
-            cardStyle);
+            cardStyle,
+            datasource);
 
         var result = await chartService.RenderAndAttachChartAsync(userId, draftId, request, ct);
         if (!result.Success)

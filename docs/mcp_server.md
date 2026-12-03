@@ -39,9 +39,9 @@ Além de ferramentas (`tools`), o servidor implementa o protocolo de recursos (`
 
 ---
 
-## 2. Catálogo Completo de Ferramentas (78 Ferramentas)
+## 2. Catálogo Completo de Ferramentas (82 Ferramentas)
 
-As 78 ferramentas estão organizadas em 9 domínios funcionais:
+As 82 ferramentas estão organizadas em 9 domínios funcionais:
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
@@ -230,13 +230,18 @@ Converte blocos de código markdown presentes no rascunho em imagens estilizadas
   - `draftId` (*string, obrigatório*): UUID do rascunho.
   - `theme` (*string, opcional*): Tema de cores do destaque de código.
 
-#### 16. `render_chart`
-Renderiza dados estatísticos ou numéricos em imagem de gráfico em alta resolução (barras, barras horizontais, linhas, áreas, rosca ou pizza) e anexa como ativo de mídia ao rascunho.
+#### 16. `list_chart_datasources`
+Lista as fontes de dados abertas disponíveis para geração declarativa de gráficos (`stock_price`, `fx_rate`, `world_bank`, `owid_chart`), seus parâmetros aceitos, aliases de indicadores/slugs e exemplos de payload.
+- **Parâmetros**: Nenhum.
+
+#### 17. `render_chart`
+Renderiza dados estatísticos ou numéricos em imagem de gráfico em alta resolução (barras, barras horizontais, linhas, áreas, rosca ou pizza) e anexa como ativo de mídia ao rascunho. Aceita dados manuais (`type`, `labels`, `datasets`) ou um objeto `datasource` para buscar dados reais automaticamente com atribuição de fonte.
 - **Parâmetros**:
   - `draftId` (*string, obrigatório*): UUID do rascunho.
-  - `type` (*string, obrigatório*): Tipo de gráfico (`bar`, `horizontal_bar`, `line`, `area`, `doughnut`, `pie`).
-  - `labels` (*array de strings, obrigatório*): Rótulos das categorias ou períodos de tempo.
-  - `datasets` (*array de objetos, obrigatório*): Séries de dados com `data` (números), `label` opcional, cores e preenchimento.
+  - `datasource` (*object, condicional*): Especificação de fonte aberta (`datasource`: `stock_price` | `fx_rate` | `world_bank` | `owid_chart`, além de `ticker`/`tickers`, `base`/`target`/`targets`, `indicator`, `slug`, `countries`, `range`, `startYear`, `endYear`, `normalize`, `mode`, `column`).
+  - `type` (*string, condicional*): Tipo de gráfico (`bar`, `horizontal_bar`, `line`, `area`, `doughnut`, `pie`). Obrigatório quando `datasource` for omitido; opcional como sobrescrita ao usar `datasource`.
+  - `labels` (*array de strings, condicional*): Rótulos das categorias ou períodos de tempo (obrigatório quando `datasource` for omitido).
+  - `datasets` (*array de objetos, condicional*): Séries de dados com `data` (números), `label` opcional, cores e preenchimento (obrigatório quando `datasource` for omitido).
   - `title` (*string, opcional*): Título do cartão de gráfico.
   - `subtitle` (*string, opcional*): Subtítulo ou nota de fonte.
   - `theme` (*string, opcional*): Tema visual (`dark`, `light`). Padrão: `dark`.

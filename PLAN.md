@@ -99,6 +99,7 @@ These should remain first-class and be kept current:
 | [planning/INSTAGRAM_PROFILE_SOURCES.md](planning/INSTAGRAM_PROFILE_SOURCES.md) | Instagram profile content ingestion via Meta Business Discovery API and RSSHub sidecar bridge |
 | [planning/META_OAUTH.md](planning/META_OAUTH.md) | Shared Meta OAuth 2.0 infrastructure for Facebook Pages and Instagram Professional account discovery |
 | [planning/IMAGE_ENGINE.md](planning/IMAGE_ENGINE.md) | Image Engine microservice (Sharp + @napi-rs/canvas), data-driven JSON layer tree templates, Instagram image composition, and partial SkiaSharp extraction |
+| [planning/CHART_DATASOURCES.md](planning/CHART_DATASOURCES.md) | Open chart data source integration (`stock_price`, `fx_rate`, `world_bank`, `owid_chart`) for declarative `render_chart` generation |
 | [planning/TEMPLATE_STUDIO.md](planning/TEMPLATE_STUDIO.md) | Template Studio UI, AI template generation, 1-shot auto-repair, and seed templates library |
 | [planning/CLOUD_BLOB_STORAGE.md](planning/CLOUD_BLOB_STORAGE.md) | Pluggable S3-compatible Cloud Blob Storage (AWS S3, Cloudflare R2, MinIO, Local FileSystem) |
 | [planning/KUBERNETES_DEPLOYMENT.md](planning/KUBERNETES_DEPLOYMENT.md) | Production Kubernetes deployment architecture (Kustomize, Helm, HPA, Ingress, GPU node scheduling) |

@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using SocialWorker.Api.Features.Charts.Datasources.Services;
 using SocialWorker.Api.Features.Charts.Models;
 using SocialWorker.Api.Features.ImageEngine;
 using SocialWorker.Api.Features.Media;
@@ -16,15 +17,18 @@ public sealed class ChartService
     private readonly IImageEngineClient _imageEngineClient;
     private readonly MediaService _mediaService;
     private readonly ILogger<ChartService> _logger;
+    private readonly IChartDatasourceOrchestrator? _datasourceOrchestrator;
 
     public ChartService(
         IImageEngineClient imageEngineClient,
         MediaService mediaService,
-        ILogger<ChartService> logger)
+        ILogger<ChartService> logger,
+        IChartDatasourceOrchestrator? datasourceOrchestrator = null)
     {
         _imageEngineClient = imageEngineClient;
         _mediaService = mediaService;
         _logger = logger;
+        _datasourceOrchestrator = datasourceOrchestrator;
     }
 
     public async Task<ChartResult> RenderAndAttachChartAsync(
@@ -33,43 +37,71 @@ public sealed class ChartService
         ChartRenderRequest request,
         CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(request.Type))
+        var effectiveRequest = request;
+
+        if (request.Datasource != null)
+        {
+            if (_datasourceOrchestrator == null)
+            {
+                return new ChartResult(false, null, null, "Chart datasources are not configured.", "Chart datasources are not configured.");
+            }
+
+            var resolved = await _datasourceOrchestrator.ResolveAsync(request.Datasource, ct);
+            if (!resolved.Success || resolved.Data == null)
+            {
+                var err = resolved.Error ?? "Failed to resolve chart datasource.";
+                return new ChartResult(false, null, null, err, err);
+            }
+
+            var data = resolved.Data;
+            effectiveRequest = request with
+            {
+                Type = !string.IsNullOrWhiteSpace(request.Type) ? request.Type : data.DefaultChartType,
+                Labels = data.Labels,
+                Datasets = data.Datasets,
+                Title = !string.IsNullOrWhiteSpace(request.Title) ? request.Title : data.DefaultTitle,
+                Subtitle = !string.IsNullOrWhiteSpace(request.Subtitle) ? request.Subtitle : data.DefaultSubtitle,
+                Datasource = null,
+            };
+        }
+
+        if (string.IsNullOrWhiteSpace(effectiveRequest.Type))
         {
             return new ChartResult(false, null, null, "Chart type is required.", "Chart type is required.");
         }
 
-        if (request.Labels == null || request.Labels.Count == 0)
+        if (effectiveRequest.Labels == null || effectiveRequest.Labels.Count == 0)
         {
             return new ChartResult(false, null, null, "Chart labels cannot be empty.", "Labels cannot be empty.");
         }
 
-        if (request.Datasets == null || request.Datasets.Count == 0)
+        if (effectiveRequest.Datasets == null || effectiveRequest.Datasets.Count == 0)
         {
             return new ChartResult(false, null, null, "Chart datasets cannot be empty.", "Datasets cannot be empty.");
         }
 
         try
         {
-            var pngBytes = await _imageEngineClient.RenderChartAsync(request, ct);
+            var pngBytes = await _imageEngineClient.RenderChartAsync(effectiveRequest, ct);
 
-            var titleOrType = string.IsNullOrWhiteSpace(request.Title)
-                ? request.Type.ToLowerInvariant()
-                : request.Title.Trim();
+            var titleOrType = string.IsNullOrWhiteSpace(effectiveRequest.Title)
+                ? effectiveRequest.Type.ToLowerInvariant()
+                : effectiveRequest.Title.Trim();
 
             var slug = SlugRegex.Replace(titleOrType.ToLowerInvariant().Replace(' ', '-'), "");
             if (string.IsNullOrWhiteSpace(slug))
             {
-                slug = request.Type.ToLowerInvariant();
+                slug = effectiveRequest.Type.ToLowerInvariant();
             }
 
             var fileName = $"chart-{slug}-{Guid.NewGuid().ToString("N")[..8]}.png";
-            var linkText = string.IsNullOrWhiteSpace(request.Title)
-                ? $"{request.Type} chart"
-                : request.Title.Trim();
+            var linkText = string.IsNullOrWhiteSpace(effectiveRequest.Title)
+                ? $"{effectiveRequest.Type} chart"
+                : effectiveRequest.Title.Trim();
 
-            var altText = string.IsNullOrWhiteSpace(request.Subtitle)
+            var altText = string.IsNullOrWhiteSpace(effectiveRequest.Subtitle)
                 ? $"Chart: {linkText}"
-                : $"Chart: {linkText} - {request.Subtitle.Trim()}";
+                : $"Chart: {linkText} - {effectiveRequest.Subtitle.Trim()}";
 
             using var stream = new MemoryStream(pngBytes);
             var cmd = new UploadMediaCommand(
@@ -83,7 +115,7 @@ public sealed class ChartService
 
             var uploadResult = await _mediaService.UploadMediaAsync(cmd, ct);
             var tag = $"![{linkText}](media://{uploadResult.Id})";
-            var message = $"Successfully rendered {request.Type} chart and attached to draft: {tag}";
+            var message = $"Successfully rendered {effectiveRequest.Type} chart and attached to draft: {tag}";
 
             return new ChartResult(true, uploadResult.Id, tag, message);
         }
