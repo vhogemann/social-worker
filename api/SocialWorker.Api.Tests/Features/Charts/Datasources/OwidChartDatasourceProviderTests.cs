@@ -3,8 +3,8 @@ using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Threading.Tasks;
-using SocialWorker.Api.Features.Charts.Datasources.Models;
-using SocialWorker.Api.Features.Charts.Datasources.Services;
+using SocialWorker.VisualClients.Charts.Datasources.Models;
+using SocialWorker.VisualClients.Charts.Datasources.Services;
 using Xunit;
 
 namespace SocialWorker.Api.Tests.Features.Charts.Datasources;

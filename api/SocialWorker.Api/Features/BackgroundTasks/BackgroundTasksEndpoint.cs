@@ -1,4 +1,5 @@
 using System;
+using SocialWorker.BackgroundTasks.Entities;
 using System.Collections.Generic;
 using System.Linq;
 using System.Security.Claims;
@@ -11,8 +12,8 @@ using Microsoft.EntityFrameworkCore;
 using SocialWorker.Api.Data;
 using SocialWorker.Api.Data.Entities;
 using SocialWorker.Api.Features.Auth;
-using SocialWorker.Api.Features.BackgroundTasks.Abstractions;
-using SocialWorker.Api.Features.BackgroundTasks.Models;
+using SocialWorker.BackgroundTasks.Abstractions;
+using SocialWorker.BackgroundTasks.Models;
 using SocialWorker.Api.Infrastructure;
 
 namespace SocialWorker.Api.Features.BackgroundTasks;

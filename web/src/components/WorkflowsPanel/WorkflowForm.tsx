@@ -72,6 +72,8 @@ export const WorkflowForm: React.FC<WorkflowFormProps> = ({
   const [selectedFeedIds, setSelectedFeedIds] = useState<string[]>([]);
   const [selectedSourceWorkflowIds, setSelectedSourceWorkflowIds] = useState<string[]>([]);
   const [lookbackDays, setLookbackDays] = useState(7);
+  const [videoStudioRequiredTags, setVideoStudioRequiredTags] = useState("");
+  const [videoStudioAttachAssets, setVideoStudioAttachAssets] = useState(true);
   const [destinations, setDestinations] = useState<WorkflowDestinationItem[]>(() => {
     if (editingWorkflow?.destinations) {
       return editingWorkflow.destinations.map((d) => ({
@@ -110,8 +112,26 @@ export const WorkflowForm: React.FC<WorkflowFormProps> = ({
       setTags(editingWorkflow.tags ? [...editingWorkflow.tags] : []);
 
       const hasHighlights = editingWorkflow.sources.some((s) => s.kind === "WorkflowHighlights");
-      if (hasHighlights) {
+      const videoSource = editingWorkflow.sources.find((s) => s.kind === "VideoStudio");
+      if (videoSource) {
+        setSourceKind("VideoStudio");
+        let reqTags = "";
+        let attachAssets = true;
+        if (videoSource.configurationJson) {
+          try {
+            const parsed = JSON.parse(videoSource.configurationJson);
+            if (Array.isArray(parsed.requiredTags)) reqTags = parsed.requiredTags.join(", ");
+            if (typeof parsed.attachVisualAssets === "boolean") attachAssets = parsed.attachVisualAssets;
+          } catch {}
+        }
+        setVideoStudioRequiredTags(reqTags);
+        setVideoStudioAttachAssets(attachAssets);
+        setSelectedFeedIds([]);
+        setSelectedSourceWorkflowIds([]);
+      } else if (hasHighlights) {
         setSourceKind("WorkflowHighlights");
+        setVideoStudioRequiredTags("");
+        setVideoStudioAttachAssets(true);
         const hlSources = editingWorkflow.sources.filter((s) => s.kind === "WorkflowHighlights");
         const wfIds: string[] = [];
         let days = 7;
@@ -252,6 +272,20 @@ export const WorkflowForm: React.FC<WorkflowFormProps> = ({
           kind: "Feed" as const,
           feedSubscriptionId: id
         }));
+      } else if (sourceKind === "VideoStudio") {
+        const requiredTags = videoStudioRequiredTags
+          .split(",")
+          .map((t) => t.trim())
+          .filter(Boolean);
+        sourcesPayload = [
+          {
+            kind: "VideoStudio" as const,
+            configurationJson: JSON.stringify({
+              requiredTags: requiredTags.length > 0 ? requiredTags : null,
+              attachVisualAssets: videoStudioAttachAssets
+            })
+          }
+        ];
       } else {
         sourcesPayload = selectedSourceWorkflowIds.map((wfId) => ({
           kind: "WorkflowHighlights" as const,
@@ -435,6 +469,10 @@ export const WorkflowForm: React.FC<WorkflowFormProps> = ({
             onToggleSourceWorkflow={handleToggleSourceWorkflow}
             lookbackDays={lookbackDays}
             onLookbackDaysChange={setLookbackDays}
+            videoStudioRequiredTags={videoStudioRequiredTags}
+            onVideoStudioRequiredTagsChange={setVideoStudioRequiredTags}
+            videoStudioAttachAssets={videoStudioAttachAssets}
+            onVideoStudioAttachAssetsChange={setVideoStudioAttachAssets}
           />
         </CardContent>
       </Card>

@@ -6,7 +6,6 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Options;
-using SocialWorker.Api.Infrastructure.Search;
 using Xunit;
 
 namespace SocialWorker.Api.Tests;

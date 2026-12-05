@@ -1,4 +1,5 @@
 using System;
+using SocialWorker.BackgroundTasks.Entities;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -8,9 +9,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using SocialWorker.Api.Data;
 using SocialWorker.Api.Data.Entities;
-using SocialWorker.Api.Features.BackgroundTasks.Abstractions;
-using SocialWorker.Api.Features.BackgroundTasks.Models;
-using SocialWorker.Api.Features.BackgroundTasks.Services;
+using SocialWorker.BackgroundTasks.Abstractions;
+using SocialWorker.BackgroundTasks.Models;
+using SocialWorker.BackgroundTasks.Services;
 using Xunit;
 
 namespace SocialWorker.Api.Tests.Features.BackgroundTasks;
@@ -43,6 +44,7 @@ public sealed class BackgroundTaskHostedServiceTests : SqliteTestBase
 
         var services = new ServiceCollection();
         services.AddScoped(_ => CreateDbContext());
+        services.AddScoped<IBackgroundTaskDbContext>(sp => sp.GetRequiredService<AppDbContext>());
         services.AddSingleton<TestJobHandler>(handler);
         var sp = services.BuildServiceProvider();
         var scopeFactory = sp.GetRequiredService<IServiceScopeFactory>();
@@ -101,6 +103,7 @@ public sealed class BackgroundTaskHostedServiceTests : SqliteTestBase
 
         var services = new ServiceCollection();
         services.AddScoped(_ => CreateDbContext());
+        services.AddScoped<IBackgroundTaskDbContext>(sp => sp.GetRequiredService<AppDbContext>());
         services.AddSingleton<TestJobHandler>(handler);
         var sp = services.BuildServiceProvider();
         var scopeFactory = sp.GetRequiredService<IServiceScopeFactory>();
@@ -160,6 +163,7 @@ public sealed class BackgroundTaskHostedServiceTests : SqliteTestBase
 
         var services = new ServiceCollection();
         services.AddScoped(_ => CreateDbContext());
+        services.AddScoped<IBackgroundTaskDbContext>(sp => sp.GetRequiredService<AppDbContext>());
         services.AddSingleton<TestJobHandler>(handler);
         var sp = services.BuildServiceProvider();
         var scopeFactory = sp.GetRequiredService<IServiceScopeFactory>();

@@ -1,0 +1,506 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using SocialWorker.VideoApi.Data;
+using SocialWorker.VideoApi.Data.Entities;
+using SocialWorker.VideoApi.Features.Agent;
+using SocialWorker.VideoApi.Features.Assets;
+using SocialWorker.VideoApi.Features.Projects;
+using SocialWorker.VideoApi.Features.Uploads;
+using SocialWorker.VideoApi.Infrastructure;
+
+namespace SocialWorker.VideoApi.Features.Endpoints;
+
+public static class VideoStudioEndpoints
+{
+    public static WebApplication MapVideoStudioEndpoints(this WebApplication app)
+    {
+        app.MapGet("/api/videos/health", () => Results.Ok(new
+        {
+            status = "ok",
+            service = "SocialWorker.VideoApi",
+            timestamp = DateTime.UtcNow
+        })).AllowAnonymous();
+
+        var authed = app.MapGroup("/api/videos").RequireAuthorization();
+
+        authed.MapGet("/projects", async (
+            HttpContext httpContext,
+            VideoProjectStatus? status,
+            IVideoProjectService service,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var items = await service.ListAsync(userId, status, ct);
+            return Results.Ok(items);
+        });
+
+        authed.MapPost("/projects", async (
+            HttpContext httpContext,
+            CreateVideoProjectRequest request,
+            IVideoProjectService service,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await service.CreateAsync(userId, request, ct);
+            return ToHttpResult(result, createdPath: $"/api/videos/projects/{result.Value?.Id}");
+        });
+
+        authed.MapGet("/projects/{id:guid}", async (
+            HttpContext httpContext,
+            Guid id,
+            IVideoProjectService service,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await service.GetDetailAsync(userId, id, ct);
+            return ToHttpResult(result);
+        });
+
+        authed.MapPatch("/projects/{id:guid}", async (
+            HttpContext httpContext,
+            Guid id,
+            UpdateVideoProjectRequest request,
+            IVideoProjectService service,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await service.UpdateMetadataAsync(userId, id, request, ct);
+            return ToHttpResult(result);
+        });
+
+        authed.MapDelete("/projects/{id:guid}", async (
+            HttpContext httpContext,
+            Guid id,
+            IVideoProjectService service,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await service.DeleteAsync(userId, id, ct);
+            if (!result.IsSuccess)
+            {
+                return result.IsNotFound ? Results.NotFound(new { error = result.Error }) : Results.BadRequest(new { error = result.Error });
+            }
+
+            return Results.NoContent();
+        });
+
+        authed.MapPost("/projects/{id:guid}/edl", async (
+            HttpContext httpContext,
+            Guid id,
+            UpdateEdlRequest request,
+            IVideoProjectService service,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await service.UpdateEdlAsync(userId, id, request, ct);
+            return ToHttpResult(result);
+        });
+
+        authed.MapPost("/projects/{id:guid}/revisions/{revisionNumber:int}/restore", async (
+            HttpContext httpContext,
+            Guid id,
+            int revisionNumber,
+            IVideoProjectService service,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await service.RestoreRevisionAsync(userId, id, revisionNumber, ct);
+            return ToHttpResult(result);
+        });
+
+        authed.MapPost("/projects/{id:guid}/rebuild-baseline", async (
+            HttpContext httpContext,
+            Guid id,
+            RebuildBaselineRequest? request,
+            IVideoProjectService service,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await service.RebuildBaselineEdlAsync(userId, id, request, ct);
+            return ToHttpResult(result);
+        });
+
+        authed.MapPost("/projects/{id:guid}/render", async (
+            HttpContext httpContext,
+            Guid id,
+            TriggerRenderRequest? request,
+            IVideoProjectService service,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await service.TriggerRenderAsync(userId, id, request ?? new TriggerRenderRequest(), ct);
+            if (!result.IsSuccess)
+            {
+                return result.IsNotFound ? Results.NotFound(new { error = result.Error }) : Results.BadRequest(new { error = result.Error });
+            }
+
+            return Results.Accepted($"/api/videos/projects/{id}", result.Value);
+        });
+
+        authed.MapDelete("/projects/{id:guid}/assets/{assetId:guid}", async (
+            HttpContext httpContext,
+            Guid id,
+            Guid assetId,
+            IVideoVisualAssetService assetService,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await assetService.DeleteAssetAsync(userId, id, assetId, ct);
+            if (!result.IsSuccess)
+            {
+                return result.IsNotFound ? Results.NotFound(new { error = result.Error }) : Results.BadRequest(new { error = result.Error });
+            }
+
+            return Results.NoContent();
+        });
+
+        authed.MapPatch("/projects/{id:guid}/clips/{clipId:guid}", async (
+            HttpContext httpContext,
+            Guid id,
+            Guid clipId,
+            UpdateVideoClipRequest request,
+            IVideoProjectService service,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await service.RenameClipAsync(userId, id, clipId, request, ct);
+            return ToHttpResult(result);
+        });
+
+        authed.MapDelete("/projects/{id:guid}/clips/{clipId:guid}", async (
+            HttpContext httpContext,
+            Guid id,
+            Guid clipId,
+            IVideoProjectService service,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await service.DeleteClipAsync(userId, id, clipId, ct);
+            if (!result.IsSuccess)
+            {
+                return result.IsNotFound ? Results.NotFound(new { error = result.Error }) : Results.BadRequest(new { error = result.Error });
+            }
+
+            return Results.NoContent();
+        });
+
+        authed.MapPost("/uploads/sessions", async (
+            HttpContext httpContext,
+            CreateUploadSessionRequest request,
+            IVideoUploadService uploadService,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await uploadService.CreateSessionAsync(userId, request, ct);
+            return ToUploadHttpResult(result, createdPath: $"/api/videos/uploads/sessions/{result.Value?.Id}");
+        });
+
+        authed.MapGet("/uploads/sessions/{sessionId:guid}", async (
+            HttpContext httpContext,
+            Guid sessionId,
+            IVideoUploadService uploadService,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await uploadService.GetSessionAsync(userId, sessionId, ct);
+            return ToUploadHttpResult(result);
+        });
+
+        authed.MapPut("/uploads/sessions/{sessionId:guid}/chunks/{chunkIndex:int}", async (
+            HttpContext httpContext,
+            Guid sessionId,
+            int chunkIndex,
+            IVideoUploadService uploadService,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await uploadService.UploadChunkAsync(userId, sessionId, chunkIndex, httpContext.Request.Body, ct);
+            return ToUploadHttpResult(result);
+        }).DisableAntiforgery();
+
+        authed.MapPost("/uploads/sessions/{sessionId:guid}/complete", async (
+            HttpContext httpContext,
+            Guid sessionId,
+            IVideoUploadService uploadService,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await uploadService.CompleteSessionAsync(userId, sessionId, ct);
+            return ToUploadHttpResult(result);
+        });
+
+        authed.MapGet("/datasources", (IVideoVisualAssetService assetService) =>
+        {
+            return Results.Ok(assetService.ListChartDatasources());
+        });
+
+        authed.MapGet("/projects/{id:guid}/chat", async (
+            HttpContext httpContext,
+            Guid id,
+            IVideoAgentService agentService,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await agentService.GetChatHistoryAsync(userId, id, ct);
+            return ToHttpResult(result);
+        });
+
+        authed.MapPost("/projects/{id:guid}/chat", async (
+            HttpContext httpContext,
+            Guid id,
+            VideoChatRequest request,
+            IVideoAgentService agentService,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await agentService.StreamChatAsync(userId, id, request, httpContext.Response, ct);
+            return result.IsSuccess ? Results.Empty : ToHttpResult(result);
+        });
+
+        authed.MapPost("/projects/{id:guid}/questions/answer", async (
+            HttpContext httpContext,
+            Guid id,
+            AnswerQuestionsRequest request,
+            IVideoAgentService agentService,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await agentService.AnswerQuestionsAsync(userId, id, request, httpContext.Response, ct);
+            return result.IsSuccess ? Results.Empty : ToHttpResult(result);
+        });
+
+        app.MapGet("/api/videos/{id:guid}/proxy", async (
+            HttpContext httpContext,
+            Guid id,
+            long? expires,
+            string? sig,
+            ISignedMediaUrlService urlService,
+            VideoStudioDbContext db,
+            IVideoProjectService service,
+            CancellationToken ct) =>
+        {
+            return await StreamProtectedMediaAsync(httpContext, id, "proxy", null, expires, sig, urlService, db, service, ct);
+        }).AllowAnonymous();
+
+        app.MapGet("/api/videos/{id:guid}/clips/{clipId:guid}/proxy", async (
+            HttpContext httpContext,
+            Guid id,
+            Guid clipId,
+            long? expires,
+            string? sig,
+            ISignedMediaUrlService urlService,
+            VideoStudioDbContext db,
+            IVideoProjectService service,
+            CancellationToken ct) =>
+        {
+            return await StreamProtectedMediaAsync(httpContext, id, "clip-proxy", clipId, expires, sig, urlService, db, service, ct);
+        }).AllowAnonymous();
+
+        app.MapGet("/api/videos/{id:guid}/output", async (
+            HttpContext httpContext,
+            Guid id,
+            long? expires,
+            string? sig,
+            ISignedMediaUrlService urlService,
+            VideoStudioDbContext db,
+            IVideoProjectService service,
+            CancellationToken ct) =>
+        {
+            return await StreamProtectedMediaAsync(httpContext, id, "output", null, expires, sig, urlService, db, service, ct);
+        }).AllowAnonymous();
+
+        app.MapGet("/api/videos/{id:guid}/assets/{assetId:guid}", async (
+            HttpContext httpContext,
+            Guid id,
+            Guid assetId,
+            long? expires,
+            string? sig,
+            ISignedMediaUrlService urlService,
+            VideoStudioDbContext db,
+            IVideoProjectService service,
+            CancellationToken ct) =>
+        {
+            return await StreamProtectedMediaAsync(httpContext, id, "asset", assetId, expires, sig, urlService, db, service, ct);
+        }).AllowAnonymous();
+
+        var internalGroup = app.MapGroup("/api/videos/internal").AllowAnonymous();
+
+        internalGroup.MapGet("/projects/rendered", async (
+            HttpContext httpContext,
+            Guid? userId,
+            IOptions<VideoStudioOptions> options,
+            IVideoProjectService service,
+            CancellationToken ct) =>
+        {
+            if (!InternalServiceAuthHelper.IsAuthorizedInternalCall(httpContext, options.Value))
+            {
+                return Results.Unauthorized();
+            }
+
+            var items = await service.ListRenderedInternalAsync(userId, ct);
+            return Results.Ok(items);
+        });
+
+        internalGroup.MapGet("/projects/{id:guid}/package", async (
+            HttpContext httpContext,
+            Guid id,
+            IOptions<VideoStudioOptions> options,
+            IVideoProjectService service,
+            CancellationToken ct) =>
+        {
+            if (!InternalServiceAuthHelper.IsAuthorizedInternalCall(httpContext, options.Value))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await service.GetPackageInternalAsync(id, ct);
+            return ToHttpResult(result);
+        });
+
+        return app;
+    }
+
+    private static async Task<IResult> StreamProtectedMediaAsync(
+        HttpContext httpContext,
+        Guid projectId,
+        string kind,
+        Guid? assetId,
+        long? expires,
+        string? sig,
+        ISignedMediaUrlService urlService,
+        VideoStudioDbContext db,
+        IVideoProjectService service,
+        CancellationToken ct)
+    {
+        var authorized = false;
+
+        if (expires.HasValue && !string.IsNullOrWhiteSpace(sig))
+        {
+            authorized = urlService.ValidateSignature(projectId, kind, assetId?.ToString("D"), expires.Value, sig);
+        }
+
+        if (!authorized && httpContext.User.TryGetUserId(out var userId))
+        {
+            authorized = await db.VideoProjects
+                .AsNoTracking()
+                .AnyAsync(p => p.Id == projectId && p.UserId == userId, ct);
+        }
+
+        if (!authorized)
+        {
+            return Results.Unauthorized();
+        }
+
+        var media = await service.ResolveMediaFileAsync(projectId, kind, assetId, ct);
+        if (media is null)
+        {
+            return Results.NotFound();
+        }
+
+        return Results.File(media.Value.FullPath, contentType: media.Value.ContentType, enableRangeProcessing: true);
+    }
+
+    private static IResult ToHttpResult<T>(VideoOperationResult<T> result, string? createdPath = null)
+    {
+        if (!result.IsSuccess)
+        {
+            return result.IsNotFound
+                ? Results.NotFound(new { error = result.Error })
+                : Results.BadRequest(new { error = result.Error });
+        }
+
+        return !string.IsNullOrWhiteSpace(createdPath)
+            ? Results.Created(createdPath, result.Value)
+            : Results.Ok(result.Value);
+    }
+
+    private static IResult ToUploadHttpResult<T>(UploadOperationResult<T> result, string? createdPath = null)
+    {
+        if (!result.IsSuccess)
+        {
+            return result.IsNotFound
+                ? Results.NotFound(new { error = result.Error })
+                : Results.BadRequest(new { error = result.Error });
+        }
+
+        return !string.IsNullOrWhiteSpace(createdPath)
+            ? Results.Created(createdPath, result.Value)
+            : Results.Ok(result.Value);
+    }
+}

@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using SocialWorker.Api.Data;
 using SocialWorker.Api.Data.Entities;
-using SocialWorker.Api.Features.ImageEngine;
+using SocialWorker.VisualClients.ImageEngine;
 
 namespace SocialWorker.Api.Features.Media;
 

@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Generic;
-using SocialWorker.Api.Features.Charts.Datasources.Services;
+using SocialWorker.VisualClients.Charts.Datasources.Services;
 using Xunit;
 
 namespace SocialWorker.Api.Tests.Features.Charts.Datasources;

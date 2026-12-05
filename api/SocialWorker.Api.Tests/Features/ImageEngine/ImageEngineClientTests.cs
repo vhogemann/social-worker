@@ -7,7 +7,7 @@ using System.Net.Http.Headers;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
-using SocialWorker.Api.Features.ImageEngine;
+using SocialWorker.VisualClients.ImageEngine;
 using Xunit;
 
 namespace SocialWorker.Api.Tests.Features.ImageEngine;

@@ -18,6 +18,7 @@ from youtube_transcript_api import YouTubeTranscriptApi
 app = FastAPI(title="social-worker-transcriber")
 
 TRANSCRIPTS_DIR = Path(os.getenv("TRANSCRIPTS_DIR", "/transcripts"))
+VIDEOS_DIR = Path(os.getenv("VIDEOS_DIR", "/videos"))
 WHISPER_MODEL_NAME = os.getenv("WHISPER_MODEL", "base")
 SUMMARY_ENGINE = os.getenv("SUMMARY_ENGINE", "disabled").strip().lower()
 SUMMARY_URL = os.getenv("SUMMARY_URL", "").strip()
@@ -45,6 +46,13 @@ class ExtractTranscriptRequest(BaseModel):
     videoUrl: str = Field(min_length=1)
     outputPath: str = Field(min_length=1)
     language: Optional[str] = None
+
+
+class TranscribeFileRequest(BaseModel):
+    filePath: str = Field(min_length=1)
+    outputPath: str = Field(min_length=1)
+    language: Optional[str] = None
+    wordTimestamps: bool = True
 
 
 class ExtractTranscriptResponse(BaseModel):
@@ -317,6 +325,51 @@ def extract_transcript(request: ExtractTranscriptRequest) -> ExtractTranscriptRe
         return ExtractTranscriptResponse(status="failed", error=str(exc))
 
 
+@app.post("/transcribe-file", response_model=ExtractTranscriptResponse)
+def transcribe_file(request: TranscribeFileRequest) -> ExtractTranscriptResponse:
+    video_path = _resolve_video_path(request.filePath)
+    output_path = _resolve_output_path(request.outputPath)
+
+    try:
+        model = _get_model()
+        use_fp16 = torch.cuda.is_available()
+        with _model_lock:
+            result = model.transcribe(
+                str(video_path),
+                fp16=use_fp16,
+                language=request.language,
+                word_timestamps=request.wordTimestamps,
+                verbose=False,
+            )
+
+        transcript = (result.get("text") or "").strip()
+        detected_language = result.get("language")
+        raw_segments = result.get("segments") or []
+        segments = _normalize_segments(raw_segments)
+        duration = float(segments[-1]["end"]) if segments else None
+
+        payload = {
+            "filePath": request.filePath,
+            "language": detected_language,
+            "duration": duration,
+            "transcript": transcript,
+            "segments": segments,
+        }
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(json.dumps(payload, ensure_ascii=True, indent=2), encoding="utf-8")
+
+        return ExtractTranscriptResponse(
+            status="success",
+            transcriptPath=str(output_path.relative_to(TRANSCRIPTS_DIR)),
+            duration=duration,
+            language=detected_language,
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        return ExtractTranscriptResponse(status="failed", error=str(exc))
+
+
 @app.post("/summarize", response_model=SummarizeResponse)
 def summarize(request: SummarizeRequest) -> SummarizeResponse:
     text = request.text.strip()
@@ -368,6 +421,50 @@ def _resolve_output_path(output_path: str) -> Path:
         raise HTTPException(status_code=400, detail=f"Invalid output path: {exc}") from exc
 
     return resolved
+
+
+def _resolve_video_path(file_path: str) -> Path:
+    candidate = Path(file_path)
+    if not candidate.is_absolute():
+        candidate = VIDEOS_DIR / candidate
+
+    try:
+        resolved = candidate.resolve()
+        base = VIDEOS_DIR.resolve()
+        resolved.relative_to(base)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid video path: {exc}") from exc
+
+    if not resolved.is_file():
+        raise HTTPException(status_code=404, detail=f"Video or audio file not found: {file_path}")
+
+    return resolved
+
+
+def _normalize_segments(raw_segments: list[dict]) -> list[dict]:
+    normalized = []
+    for idx, seg in enumerate(raw_segments):
+        words = []
+        for w in seg.get("words") or []:
+            words.append(
+                {
+                    "word": w.get("word", ""),
+                    "start": float(w.get("start", 0.0)),
+                    "end": float(w.get("end", 0.0)),
+                    "probability": float(w.get("probability", 0.0)),
+                }
+            )
+
+        normalized.append(
+            {
+                "id": seg.get("id", idx),
+                "start": float(seg.get("start", 0.0)),
+                "end": float(seg.get("end", 0.0)),
+                "text": (seg.get("text") or "").strip(),
+                "words": words,
+            }
+        )
+    return normalized
 
 
 def _is_direct_media_url(url: str) -> bool:

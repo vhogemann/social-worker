@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>SocialWorker.VideoApi</RootNamespace>
+    <AssemblyName>SocialWorker.VideoApi</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="dbup-postgresql" Version="7.0.1" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.11" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SocialWorker.AgentCore\SocialWorker.AgentCore.csproj" />
+    <ProjectReference Include="..\SocialWorker.BackgroundTasks\SocialWorker.BackgroundTasks.csproj" />
+    <ProjectReference Include="..\SocialWorker.Mcp\SocialWorker.Mcp.csproj" />
+    <ProjectReference Include="..\SocialWorker.VisualClients\SocialWorker.VisualClients.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="Data\Migrations\**\*.sql">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+</Project>

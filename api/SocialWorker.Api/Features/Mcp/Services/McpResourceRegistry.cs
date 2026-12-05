@@ -7,14 +7,15 @@ using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using SocialWorker.Api.Data;
 using SocialWorker.Api.Features.Drafts;
-using SocialWorker.Api.Features.Mcp.Models;
+using SocialWorker.Mcp.Abstractions;
+using SocialWorker.Mcp.Models;
 
 using SocialWorker.Api.Features.ReplyAgents.Models;
 using SocialWorker.Api.Features.Workflows;
 
 namespace SocialWorker.Api.Features.Mcp.Services;
 
-public sealed class McpResourceRegistry
+public sealed class McpResourceRegistry : IMcpResourceProvider
 {
     private readonly AppDbContext _db;
     private readonly DraftsService _draftsService;
@@ -26,6 +27,9 @@ public sealed class McpResourceRegistry
         _draftsService = draftsService;
         _mediaService = mediaService;
     }
+
+    async Task<IReadOnlyList<McpResourceDefinition>> IMcpResourceProvider.ListResourcesAsync(Guid userId, CancellationToken ct) =>
+        await ListResourcesAsync(userId, ct);
 
     public async Task<List<McpResourceDefinition>> ListResourcesAsync(Guid userId, CancellationToken ct)
     {

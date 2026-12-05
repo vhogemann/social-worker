@@ -26,6 +26,10 @@ export interface WorkflowSourcesSelectorProps {
   onToggleSourceWorkflow: (workflowId: string) => void;
   lookbackDays: number;
   onLookbackDaysChange: (days: number) => void;
+  videoStudioRequiredTags?: string;
+  onVideoStudioRequiredTagsChange?: (tags: string) => void;
+  videoStudioAttachAssets?: boolean;
+  onVideoStudioAttachAssetsChange?: (attach: boolean) => void;
 }
 
 export const WorkflowSourcesSelector: React.FC<WorkflowSourcesSelectorProps> = ({
@@ -38,7 +42,11 @@ export const WorkflowSourcesSelector: React.FC<WorkflowSourcesSelectorProps> = (
   selectedSourceWorkflowIds,
   onToggleSourceWorkflow,
   lookbackDays,
-  onLookbackDaysChange
+  onLookbackDaysChange,
+  videoStudioRequiredTags = "",
+  onVideoStudioRequiredTagsChange,
+  videoStudioAttachAssets = true,
+  onVideoStudioAttachAssetsChange
 }) => {
   const [feedSearchInput, setFeedSearchInput] = useState("");
 
@@ -96,6 +104,17 @@ export const WorkflowSourcesSelector: React.FC<WorkflowSourcesSelectorProps> = (
             }`}
           >
             Workflow Highlights
+          </button>
+          <button
+            type="button"
+            onClick={() => onSourceKindChange("VideoStudio")}
+            className={`px-2.5 py-1 text-xs rounded-md font-medium transition ${
+              sourceKind === "VideoStudio"
+                ? "bg-accent text-accent-fg shadow-sm"
+                : "text-muted hover:text-foreground"
+            }`}
+          >
+            Video Studio
           </button>
         </div>
       </div>
@@ -323,6 +342,42 @@ export const WorkflowSourcesSelector: React.FC<WorkflowSourcesSelectorProps> = (
             )}
           </Box>
         </Box>
+      ) : sourceKind === "VideoStudio" ? (
+        <div className="flex flex-col gap-3 p-3 bg-bg/50 border border-border rounded-lg text-xs">
+          <div>
+            <Typography variant="body2" sx={{ fontWeight: 600 }}>
+              Video Studio Rendered Episodes
+            </Typography>
+            <Typography variant="caption" color="text.secondary">
+              Automatically triggers whenever a Video Studio project finishes rendering (optionally filtered by project tags).
+            </Typography>
+          </div>
+          <div>
+            <label
+              htmlFor="video-studio-required-tags"
+              className="block text-[10px] font-mono uppercase tracking-wider text-muted mb-1"
+            >
+              Required Project Tags (comma-separated, optional)
+            </label>
+            <input
+              id="video-studio-required-tags"
+              type="text"
+              value={videoStudioRequiredTags}
+              onChange={(e) => onVideoStudioRequiredTagsChange?.(e.target.value)}
+              placeholder="e.g. ai, product"
+              className="w-full rounded border border-border bg-bg px-2.5 py-1.5 text-xs text-foreground outline-none focus:border-accent"
+            />
+          </div>
+          <label className="flex items-center gap-2 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={videoStudioAttachAssets}
+              onChange={(e) => onVideoStudioAttachAssetsChange?.(e.target.checked)}
+              className="rounded border-border text-accent focus:ring-0"
+            />
+            <span className="text-foreground">Attach generated visual assets (charts, diagrams, B-roll)</span>
+          </label>
+        </div>
       ) : (
         <div className="flex flex-col gap-2">
           <div className="flex items-center gap-3 p-2.5 bg-bg/50 border border-border rounded-lg text-xs">

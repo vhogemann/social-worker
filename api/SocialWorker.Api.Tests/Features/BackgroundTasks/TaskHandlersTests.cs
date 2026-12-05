@@ -1,4 +1,5 @@
 using System;
+using SocialWorker.BackgroundTasks.Entities;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
@@ -10,8 +11,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using SocialWorker.Api.Data;
 using SocialWorker.Api.Data.Entities;
-using SocialWorker.Api.Features.BackgroundTasks.Models;
-using SocialWorker.Api.Features.BackgroundTasks.Services;
+using SocialWorker.BackgroundTasks.Models;
+using SocialWorker.BackgroundTasks.Services;
 using SocialWorker.Api.Features.Drafts.Handlers;
 using SocialWorker.Api.Features.Feeds;
 using SocialWorker.Api.Features.Feeds.Handlers;

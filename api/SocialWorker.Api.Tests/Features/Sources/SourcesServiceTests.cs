@@ -411,9 +411,9 @@ public sealed class SourcesServiceTests : SqliteTestBase
                 new ServiceCollection().BuildServiceProvider(),
                 Microsoft.Extensions.Logging.Abstractions.NullLogger<SocialWorker.Api.Features.Sources.Handlers.SourceTranscriptionTaskHandler>.Instance);
 
-            var context = new SocialWorker.Api.Features.BackgroundTasks.Services.TaskExecutionContext(task, "test-worker", queue, CancellationToken.None);
+            var context = new SocialWorker.BackgroundTasks.Services.TaskExecutionContext(task, "test-worker", queue, CancellationToken.None);
             var result = await handler.ExecuteRawAsync(task.PayloadJson, context, CancellationToken.None);
-            Assert.Equal(SocialWorker.Api.Features.BackgroundTasks.Models.TaskOutcome.Success, result.Outcome);
+            Assert.Equal(SocialWorker.BackgroundTasks.Models.TaskOutcome.Success, result.Outcome);
 
             var updated = await db.Sources.FirstAsync(s => s.Id == source.Id);
             Assert.Equal(SourceProcessingStatus.Complete, updated.ProcessingStatus);
@@ -474,9 +474,9 @@ public sealed class SourcesServiceTests : SqliteTestBase
                 new ServiceCollection().BuildServiceProvider(),
                 Microsoft.Extensions.Logging.Abstractions.NullLogger<SocialWorker.Api.Features.Sources.Handlers.SourceTranscriptionTaskHandler>.Instance);
 
-            var context = new SocialWorker.Api.Features.BackgroundTasks.Services.TaskExecutionContext(task, "test-worker", queue, CancellationToken.None);
+            var context = new SocialWorker.BackgroundTasks.Services.TaskExecutionContext(task, "test-worker", queue, CancellationToken.None);
             var outcome = await handler.ExecuteRawAsync(task.PayloadJson, context, CancellationToken.None);
-            Assert.Equal(SocialWorker.Api.Features.BackgroundTasks.Models.TaskOutcome.Success, outcome.Outcome);
+            Assert.Equal(SocialWorker.BackgroundTasks.Models.TaskOutcome.Success, outcome.Outcome);
 
             var source = await db.Sources.FirstAsync(s => s.Id == result.SourceId);
             Assert.Equal(SourceKind.YouTube, source.Kind);
@@ -556,9 +556,9 @@ public sealed class SourcesServiceTests : SqliteTestBase
                 new ServiceCollection().BuildServiceProvider(),
                 Microsoft.Extensions.Logging.Abstractions.NullLogger<SocialWorker.Api.Features.Sources.Handlers.SourceTranscriptionTaskHandler>.Instance);
 
-            var context = new SocialWorker.Api.Features.BackgroundTasks.Services.TaskExecutionContext(task, "test-worker", queue, CancellationToken.None);
+            var context = new SocialWorker.BackgroundTasks.Services.TaskExecutionContext(task, "test-worker", queue, CancellationToken.None);
             var outcome = await handler.ExecuteRawAsync(task.PayloadJson, context, CancellationToken.None);
-            Assert.Equal(SocialWorker.Api.Features.BackgroundTasks.Models.TaskOutcome.Success, outcome.Outcome);
+            Assert.Equal(SocialWorker.BackgroundTasks.Models.TaskOutcome.Success, outcome.Outcome);
 
             var source = await db.Sources.FirstAsync(s => s.Id == result.SourceId);
             Assert.Equal(SourceKind.YouTube, source.Kind);

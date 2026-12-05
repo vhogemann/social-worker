@@ -31,6 +31,10 @@ uploads/
 transcripts/
 !transcripts/.gitkeep
 
+# videos
+videos/
+!videos/.gitkeep
+
 # whisper cache
 whisper-cache/
 !whisper-cache/.gitkeep
@@ -49,3 +53,8 @@ CAMPANHA_2026.md
 # custom runtime configuration
 config/appsettings.json
 !config/appsettings.example.json
+
+# python
+__pycache__/
+*.py[cod]
+.pytest_cache/

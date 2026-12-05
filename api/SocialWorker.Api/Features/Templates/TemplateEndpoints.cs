@@ -12,7 +12,7 @@ using SocialWorker.Api.Data;
 using SocialWorker.Api.Data.Entities;
 using SocialWorker.Api.Data.Seed;
 using SocialWorker.Api.Features.Chat.Adapters;
-using SocialWorker.Api.Features.ImageEngine;
+using SocialWorker.VisualClients.ImageEngine;
 using SocialWorker.Api.Features.Media;
 using SocialWorker.Api.Features.Templates.Services;
 using SocialWorker.Api.Infrastructure;

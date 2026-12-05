@@ -129,6 +129,10 @@ public sealed class WorkflowPortabilityService : IWorkflowPortabilityService
                     {
                         workflow.WorkflowSources.Add(AutomationWorkflowSource.CreateWorkflowHighlightsSource(workflow.Id, Guid.Empty, src.ConfigurationJson));
                     }
+                    else if (src.Kind == WorkflowSourceKind.VideoStudio)
+                    {
+                        workflow.WorkflowSources.Add(AutomationWorkflowSource.CreateVideoStudioSource(workflow.Id, src.ConfigurationJson));
+                    }
                 }
             }
 

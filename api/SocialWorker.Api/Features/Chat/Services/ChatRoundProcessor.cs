@@ -208,7 +208,7 @@ public sealed class ChatRoundProcessor
 
     private static bool IsToolErrorResult(ToolExecutionResult toolResult)
     {
-        if (toolResult.Result is ChatToolExecutor.ToolErrorPayload)
+        if (toolResult.Result is ToolErrorPayload)
         {
             return true;
         }

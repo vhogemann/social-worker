@@ -4,9 +4,9 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
-using SocialWorker.Api.Features.Charts.Datasources.Services;
+using SocialWorker.VisualClients.Charts.Datasources.Services;
 using SocialWorker.Api.Features.Charts.Models;
-using SocialWorker.Api.Features.ImageEngine;
+using SocialWorker.VisualClients.ImageEngine;
 using SocialWorker.Api.Features.Media;
 
 namespace SocialWorker.Api.Features.Charts.Services;

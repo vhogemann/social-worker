@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using SocialWorker.Api.Features.Chat;
 using SocialWorker.Api.Features.Chat.Adapters;
-using SocialWorker.Api.Features.ImageEngine;
+using SocialWorker.VisualClients.ImageEngine;
 
 namespace SocialWorker.Api.Features.Templates.Services;
 

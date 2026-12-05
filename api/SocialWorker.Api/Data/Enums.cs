@@ -98,5 +98,6 @@ public enum WorkflowSourceKind
     WorkflowHighlights,
     Webhook,
     EmailInbox,
-    Telegram
+    Telegram,
+    VideoStudio
 }

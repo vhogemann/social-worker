@@ -6,8 +6,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using SocialWorker.Api.Data;
 using SocialWorker.Api.Data.Entities;
-using SocialWorker.Api.Features.BackgroundTasks.Abstractions;
-using SocialWorker.Api.Features.BackgroundTasks.Models;
+using SocialWorker.BackgroundTasks.Abstractions;
+using SocialWorker.BackgroundTasks.Models;
 
 namespace SocialWorker.Api.Features.Sources.Handlers;
 

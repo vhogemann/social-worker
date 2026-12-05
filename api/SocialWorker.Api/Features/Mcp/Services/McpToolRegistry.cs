@@ -9,10 +9,10 @@ using System.IO;
 using Microsoft.Extensions.DependencyInjection;
 using SocialWorker.Api.Data;
 using SocialWorker.Api.Data.Entities;
-using SocialWorker.Api.Features.BackgroundTasks.Abstractions;
-using SocialWorker.Api.Features.BackgroundTasks.Models;
-using SocialWorker.Api.Features.Charts.Datasources.Models;
-using SocialWorker.Api.Features.Charts.Datasources.Services;
+using SocialWorker.BackgroundTasks.Abstractions;
+using SocialWorker.BackgroundTasks.Models;
+using SocialWorker.VisualClients.Charts.Datasources.Models;
+using SocialWorker.VisualClients.Charts.Datasources.Services;
 using SocialWorker.Api.Features.Charts.Models;
 using SocialWorker.Api.Features.Charts.Services;
 using SocialWorker.Api.Features.Diagrams.Models;
@@ -21,8 +21,9 @@ using SocialWorker.Api.Features.Chat.Tools;
 using SocialWorker.Api.Features.CodeImages;
 using SocialWorker.Api.Features.Drafts;
 using SocialWorker.Api.Features.Feeds;
-using SocialWorker.Api.Features.ImageEngine;
-using SocialWorker.Api.Features.Mcp.Models;
+using SocialWorker.VisualClients.ImageEngine;
+using SocialWorker.Mcp.Abstractions;
+using SocialWorker.Mcp.Models;
 using SocialWorker.Api.Features.Media;
 using SocialWorker.Api.Features.Media.Models;
 using SocialWorker.Api.Features.Media.Services;
@@ -43,11 +44,10 @@ using SocialWorker.Api.Features.Workflows;
 using SocialWorker.Api.Features.Workflows.Abstractions;
 using SocialWorker.Api.Infrastructure.Platforms;
 using SocialWorker.Api.Infrastructure.Tags;
-using SocialWorker.Api.Infrastructure.Search;
 
 namespace SocialWorker.Api.Features.Mcp.Services;
 
-public sealed class McpToolRegistry
+public sealed class McpToolRegistry : IMcpToolProvider
 {
     private readonly AppDbContext _db;
     private readonly DraftsService _draftsService;
@@ -170,6 +170,8 @@ public sealed class McpToolRegistry
     }
 
     private string GetDraftUrl(Guid draftId) => ResolveUrlResolver().GetDraftWebUrl(draftId);
+
+    IReadOnlyList<McpToolDefinition> IMcpToolProvider.ListTools() => ListTools();
 
     public List<McpToolDefinition> ListTools()
     {

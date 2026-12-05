@@ -14,9 +14,10 @@ social-worker is a local-first, Docker-only assistant for drafting and publishin
 
 | Project | Location | Technology Stack | Mental Model |
 | :--- | :--- | :--- | :--- |
-| **Backend API** | `api/SocialWorker.Api/` | .NET 10 Minimal API, EF Core, Postgres 16 | [api/MENTAL_MODEL.md](file:///home/vhogemann/Projects/social-worker/api/MENTAL_MODEL.md) |
+| **Backend API & Shared Libs** | `api/SocialWorker.sln` | .NET 10 Minimal API (`SocialWorker.Api`, `SocialWorker.VideoApi` on 8105), EF Core, Postgres 16, shared libs (`BackgroundTasks`, `AgentCore`, `Mcp`, `VisualClients`) | [api/MENTAL_MODEL.md](file:///home/vhogemann/Projects/social-worker/api/MENTAL_MODEL.md) |
 | **Frontend Web** | `web/` | React 19, TypeScript, Vite, Tailwind CSS, Material UI (MUI v6) + Emotion, Zustand | [web/MENTAL_MODEL.md](file:///home/vhogemann/Projects/social-worker/web/MENTAL_MODEL.md) |
 | **Transcriber** | `transcriber/` | Python 3.11, FastAPI, OpenAI Whisper, yt-dlp | [transcriber/MENTAL_MODEL.md](file:///home/vhogemann/Projects/social-worker/transcriber/MENTAL_MODEL.md) |
+| **Video Engine** | `video-engine/` | Python 3.11, FastAPI, FFmpeg / NVENC (16:9 & 9:16 EDL render) | [video-engine/MENTAL_MODEL.md](file:///home/vhogemann/Projects/social-worker/video-engine/MENTAL_MODEL.md) |
 | **Image Engine** | `image-engine/` | Node.js 22, Fastify, Sharp, Canvas, Zod | [image-engine/MENTAL_MODEL.md](file:///home/vhogemann/Projects/social-worker/image-engine/MENTAL_MODEL.md) |
 | **E2E Testing** | `e2e/` | Playwright, TypeScript, Docker stack (8200/8201) | [e2e/MENTAL_MODEL.md](file:///home/vhogemann/Projects/social-worker/e2e/MENTAL_MODEL.md) |
 | **Infra Services** | root / `searxng/` | PostgreSQL 16, SearXNG, RSSHub, Traefik Gateway | [docker-compose.yml](file:///home/vhogemann/Projects/social-worker/docker-compose.yml) |
@@ -39,7 +40,8 @@ social-worker is a local-first, Docker-only assistant for drafting and publishin
 - Templates and Canvas: api/SocialWorker.Api/Features/Templates/, image-engine/
 - Feed automation & RSSHub discovery: api/SocialWorker.Api/Features/Feeds/ (RssHubRouteResolver, RssHubFeedDiscoveryService supporting multi-platform URLs for Instagram, X, Telegram, Reddit, TikTok, Bluesky, and YouTube playlists with RSSHub route resolution and fallbacks, FeedOrchestrationService retry feedback loop, FeedThreadGenerationService, FeedPollingService with playlist-aware date handling and draft deduplication)
 - Content calendar & scheduling engine: api/SocialWorker.Api/Features/Scheduling/ (Schedules, Slot Rules, Cronos recurrence, SlotWindowCalculator pacing, QueueService with Level 2 Time-Decay and Cascading Preemption, SchedulePriorityCalculator, ScheduleSlotEvaluatorService worker, ScheduleEvaluationHostedService recurring evaluator, ScheduledPublishingTaskHandler auto-repair before publishing, active queue deduplication & partial unique index, Review Outbox)
-- Automation workflows & validation: api/SocialWorker.Api/Features/Workflows/ (IWorkflowSourceHandler, FeedWorkflowSourceHandler, DigestWorkflowSourceHandler, extensible sources, IWorkflowPortabilityService / WorkflowPortabilityService credential-free JSON export and feed-deduplicating import)
+- Automation workflows & validation: api/SocialWorker.Api/Features/Workflows/ (IWorkflowSourceHandler, FeedWorkflowSourceHandler, DigestWorkflowSourceHandler, VideoStudioWorkflowSourceHandler + WorkflowVideoReadyTaskHandler + IVideoStudioClient, extensible sources, IWorkflowPortabilityService / WorkflowPortabilityService credential-free JSON export and feed-deduplicating import)
+- Video Editing Studio API: api/SocialWorker.VideoApi/ (port 8105, resumable chunk uploads, baseline EDL builder/validator, VideoVisualAssetService via VisualClients, interactive VideoAgentService SSE `/api/videos/projects/{id}/chat` + 7 IAgentTool editing tools, MCP host `/api/videos/mcp`, signed Range streams)
 - Reply Agents: api/SocialWorker.Api/Features/ReplyAgents/ (Independent `ReplyAgent` entity in user library, many-to-one workflow assignment via `AutomationWorkflow.ReplyAgentId`, direct post assignment to organic/external/third-party posts via `ReplyAgentPost` and `IExternalPostResolver`, `Post.IsExternal`, `WorkflowCommentThread`, `WorkflowCommentAudit`, `IReplyPlatformAdapter` for Bluesky and Meta Threads with automatic Graph API shortcode-to-mediaId resolution via `GetUserThreadsAsync`, `CommentEnrichmentService` with automated video/audio transcription via `ITranscriptExtractionService` and vision inspection, `CommentRankingService` 1-10 scoring/terminal closure, `ReplyGenerationService` leveraging draft `ChatToolExecutor` and `IChatTool`s including `TranscribeVideoTool`, `web_search`, `fetch_source`, `search_sources`, multi-turn tool loops with final-turn forced synthesis, `CommentThreadSummarizer` rolling summary cache, stop criteria enforcement)
 - Background tasks & durable queue: api/SocialWorker.Api/Features/BackgroundTasks/ (PostgreSQL atomic queue with Allow-List worker filtering, PostgresBackgroundTaskQueue, workflow-reply-check-post, reply-thread-summary, scheduled-publishing, publish-thread, ScheduleEvaluationHostedService, BackgroundTaskRetentionService)
 - Background task worker pool: api/SocialWorker.Api/Features/BackgroundTasks/Services/BackgroundTaskHostedService.cs (configurable worker workloads, dedicated transcription worker, general workers)
@@ -55,7 +57,8 @@ social-worker is a local-first, Docker-only assistant for drafting and publishin
 ### Frontend entry and state
 
 - App shell, theme & routing: web/src/App.tsx, web/src/theme/ (createAppTheme with Light/Dark mode, ColorModeProvider, CssBaseline), web/src/components/Navigation/ (AppLayout, AppSidebar collapsible desktop drawer, AppTopBar responsive mobile drawer)
-- Workflows & Detail Dashboard: web/src/components/WorkflowsPanel/, web/src/components/WorkflowDetail/ (WorkflowEditorPage dedicated routes `/workflows/new` and `/workflows/:id/edit`, WorkflowForm, WorkflowCard MUI conversion, polymorphic sources: RSS/YouTube feeds, Workflow Highlights/Digests, WorkflowImportModal, Export All / Import actions, individual workflow card JSON export, WorkflowReplyAgentTab with agent selector and live audit triage)
+- Workflows & Detail Dashboard: web/src/components/WorkflowsPanel/, web/src/components/WorkflowDetail/ (WorkflowEditorPage dedicated routes `/workflows/new` and `/workflows/:id/edit`, WorkflowForm, WorkflowCard MUI conversion, polymorphic sources: RSS/YouTube feeds, Workflow Highlights/Digests, Video Studio, WorkflowImportModal, Export All / Import actions, individual workflow card JSON export, WorkflowReplyAgentTab with agent selector and live audit triage)
+- Video Studio & Android PWA: web/public/manifest.webmanifest, web/public/sw.js (bypassing `/api/*`), web/src/components/VideoStudio/ (VideoProjectsPage, VideoCapturePage, VideoStudioPage, ResumableVideoUploader with Wake Lock & chunk retry, EdlPreviewPlayer + edlTimelineMath.ts, AgentQuestionCards, TranscriptCutEditor)
 - Reply Agents Cockpit: web/src/components/ReplyAgents/ (ReplyAgentsPage top-level screen with Monitored Posts, Agents Library, Approval Inbox, Activity Stream, MonitorPostModal; ReplyAgentDetailPage deep management)
 - Content Calendar & Views: web/src/components/Calendar/ (CalendarPage, MonthView, WeekView, DayView, QueueSidebar with Priority Badges, ScheduleManagerModal, SlotRuleFormModal, DraftPickerModal)
 - Review Outbox Triage: web/src/components/Outbox/ReviewOutboxPage.tsx
@@ -67,13 +70,15 @@ social-worker is a local-first, Docker-only assistant for drafting and publishin
 - Template Studio & WYSIWYG Editor: web/src/components/TemplateStudio/
 - Draft library cache: web/src/store/draftStore.ts
 - Global error catcher & crash safety: web/src/components/common/GlobalErrorToaster.tsx, web/src/components/common/ErrorBoundary.tsx
-- API contract clients: web/src/api/ (schedules.ts, outbox.ts, drafts.ts, workflows.ts, replyAgents.ts)
+- API contract clients: web/src/api/ (schedules.ts, outbox.ts, drafts.ts, workflows.ts, replyAgents.ts, videos.ts)
 
 ### Tests
 
-- API unit/integration tests (1096 tests): api/SocialWorker.Api.Tests/
-- Web tests (Vitest, 552 tests in 106 test files): web/src/**/*.test.ts, web/src/**/*.test.tsx
+- API unit/integration tests (1098 tests) + shared platform & VideoApi tests (28 tests): `api/SocialWorker.Api.Tests/`, `api/SocialWorker.*.Tests/`
+- Web tests (Vitest, 583 tests in 113 test files): web/src/**/*.test.ts, web/src/**/*.test.tsx
 - Image Engine tests (Vitest, 14 tests in 3 test files): image-engine/tests/
+- Video Engine tests (pytest): video-engine/tests/
+- Transcriber tests (unittest): transcriber/tests/
 - MCP & Stress test suites: scripts/mcp-stress-test-suite.mjs, scripts/test-mcp-e2e.mjs
 - E2E (Playwright in Docker): e2e/ and scripts/run-e2e.sh
 
@@ -107,11 +112,13 @@ social-worker is a local-first, Docker-only assistant for drafting and publishin
 - Bring up stack: docker compose up --build
 - Bring up stack with GPU: ./scripts/redeploy.sh --gpu
 - Safe refresh of running stack: ./scripts/redeploy.sh
-- API build (tooling profile): docker compose --profile tooling run --rm dotnet build
-- API tests (tooling profile): docker compose --profile tooling run --rm dotnet test ../SocialWorker.Api.Tests/SocialWorker.Api.Tests.csproj
+- API build (tooling profile): docker compose --profile tooling run --rm dotnet build ../SocialWorker.sln
+- API tests (tooling profile): docker compose --profile tooling run --rm dotnet test ../SocialWorker.sln
 - Web test (tooling profile): docker compose --profile tooling run --rm web-test
 - Web check & build (tooling profile): docker compose --profile tooling run --rm web-test "npm run build && npm run typecheck" (or docker compose build web)
 - Image Engine test (tooling profile): docker compose --profile tooling run --rm image-engine-test
+- Video Engine test (tooling profile): docker compose --profile tooling run --rm --build video-engine-test
+- Transcriber test (tooling profile): docker compose --profile tooling run --rm --build transcriber-test
 - MCP stress test: docker compose --profile tooling run --rm -v "$(pwd):/repo" -w /repo -e API_URL="http://api:8080" web-test node scripts/mcp-stress-test-suite.mjs
 - E2E: ./scripts/run-e2e.sh
 - SQL against Postgres: ./scripts/sql.sh -c "select now();"

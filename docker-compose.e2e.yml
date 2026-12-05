@@ -110,6 +110,59 @@ services:
         aliases:
           - image-engine
 
+  video-engine-e2e:
+    image: social-worker-video-engine-e2e
+    build:
+      context: ./video-engine
+      dockerfile: Dockerfile
+    environment:
+      VIDEOS_DIR: /videos
+      FFMPEG_ENCODER: libx264
+    volumes:
+      - ./videos:/videos
+    restart: unless-stopped
+    networks:
+      e2e-net:
+        aliases:
+          - video-engine
+
+  video-api-e2e:
+    image: social-worker-video-api-e2e
+    build:
+      context: ./api
+      dockerfile: Dockerfile.video-api
+    ports:
+      - "8205:8080"
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__Default: Host=db-e2e;Database=socialworker;Username=postgres;Password=postgres
+      Auth__JwtSecret: ${Auth__JwtSecret}
+      VideoStudio__VideosRootPath: /videos
+      VideoStudio__TranscriptsRootPath: /app/transcripts
+      VideoStudio__VideoEngineBaseUrl: http://video-engine-e2e:8000
+      VideoStudio__TranscriberBaseUrl: http://transcriber-e2e:8000
+      ImageEngine__BaseUrl: http://image-engine-e2e:8000
+      Search__Provider: SearXng
+      Search__SearXngBaseUrl: http://searxng-e2e:8080
+    depends_on:
+      db-e2e:
+        condition: service_healthy
+      video-engine-e2e:
+        condition: service_started
+      transcriber-e2e:
+        condition: service_started
+      image-engine-e2e:
+        condition: service_started
+    volumes:
+      - ./videos:/videos
+      - ./transcripts:/app/transcripts
+    restart: unless-stopped
+    networks:
+      e2e-net:
+        aliases:
+          - video-api
+
   web-e2e:
     image: social-worker-web-e2e
     build:
@@ -119,6 +172,7 @@ services:
       - "8200:80"
     depends_on:
       - api-e2e
+      - video-api-e2e
     restart: unless-stopped
     networks:
       - e2e-net

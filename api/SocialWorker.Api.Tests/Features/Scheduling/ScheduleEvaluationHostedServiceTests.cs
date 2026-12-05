@@ -5,7 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using SocialWorker.Api.Data;
 using SocialWorker.Api.Data.Entities;
-using SocialWorker.Api.Features.BackgroundTasks.Abstractions;
+using SocialWorker.BackgroundTasks.Abstractions;
 using SocialWorker.Api.Features.Scheduling.Services;
 using Xunit;
 

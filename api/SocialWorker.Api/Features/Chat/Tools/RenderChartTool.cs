@@ -4,7 +4,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.Tasks;
-using SocialWorker.Api.Features.Charts.Datasources.Models;
+using SocialWorker.VisualClients.Charts.Datasources.Models;
 using SocialWorker.Api.Features.Charts.Models;
 using SocialWorker.Api.Features.Charts.Services;
 

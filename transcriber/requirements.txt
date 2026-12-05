@@ -4,3 +4,4 @@ yt-dlp==2025.7.21
 openai-whisper==20250625
 requests==2.32.4
 youtube-transcript-api==1.2.2
+httpx==0.28.1

@@ -8,8 +8,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using SocialWorker.Api.Data;
-using SocialWorker.Api.Features.BackgroundTasks.Abstractions;
-using SocialWorker.Api.Features.BackgroundTasks.Models;
+using SocialWorker.BackgroundTasks.Abstractions;
+using SocialWorker.BackgroundTasks.Models;
 using SocialWorker.Api.Features.ReplyAgents.Models;
 
 namespace SocialWorker.Api.Features.ReplyAgents;

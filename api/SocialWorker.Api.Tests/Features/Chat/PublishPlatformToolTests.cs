@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using SocialWorker.Api.Data;
 using SocialWorker.Api.Data.Entities;
+using SocialWorker.BackgroundTasks.Entities;
 using SocialWorker.Api.Features.Chat.Tools;
 using SocialWorker.Api.Features.Publishing;
 using SocialWorker.Api.Features.Publishing.Bluesky;
@@ -453,7 +454,7 @@ public sealed class PublishPlatformToolTests : SqliteTestBase
         db.BackgroundTasks.Add(BackgroundTask.Create(
             "publish-thread",
             new { DraftId = draftId, ThreadId = threadId },
-            SocialWorker.Api.Features.BackgroundTasks.Models.EnqueueTaskOptions.WithDeduplication($"publish-thread:{threadId}")));
+            SocialWorker.BackgroundTasks.Models.EnqueueTaskOptions.WithDeduplication($"publish-thread:{threadId}")));
         await db.SaveChangesAsync();
 
         var stubPublisher = new StubPublisher();

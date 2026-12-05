@@ -1,7 +1,7 @@
 using System;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
-using SocialWorker.Api.Features.BackgroundTasks.Abstractions;
+using SocialWorker.BackgroundTasks.Abstractions;
 using SocialWorker.Api.Features.Sources.Handlers;
 
 namespace SocialWorker.Api.Features.Sources;

@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.EntityFrameworkCore;
 using SocialWorker.Api.Data;
 using SocialWorker.Api.Data.Entities;
+using SocialWorker.BackgroundTasks.Entities;
 using SocialWorker.Api.Features.Chat.Tools;
 using SocialWorker.Api.Features.Publishing;
 using SocialWorker.Api.Features.Publishing.Bluesky;
@@ -211,7 +212,7 @@ public sealed class PublishingEndpointTests : SqliteTestBase
         _db.BackgroundTasks.Add(BackgroundTask.Create(
             "publish-thread",
             new { DraftId = draft.Id, ThreadId = thread.Id },
-            SocialWorker.Api.Features.BackgroundTasks.Models.EnqueueTaskOptions.WithDeduplication($"publish-thread:{thread.Id}")));
+            SocialWorker.BackgroundTasks.Models.EnqueueTaskOptions.WithDeduplication($"publish-thread:{thread.Id}")));
         await _db.SaveChangesAsync();
 
         var result = await PublishingEndpoint.PublishThreadAsync(

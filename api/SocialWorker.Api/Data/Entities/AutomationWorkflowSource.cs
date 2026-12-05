@@ -41,6 +41,18 @@ public class AutomationWorkflowSource
         };
     }
 
+    public static AutomationWorkflowSource CreateVideoStudioSource(Guid automationWorkflowId, string? configurationJson = null)
+    {
+        return new AutomationWorkflowSource
+        {
+            Id = Guid.NewGuid(),
+            AutomationWorkflowId = automationWorkflowId,
+            Kind = WorkflowSourceKind.VideoStudio,
+            ConfigurationJson = configurationJson,
+            CreatedAt = DateTime.UtcNow
+        };
+    }
+
     public static AutomationWorkflowSource Create(Guid automationWorkflowId, Guid feedSubscriptionId)
     {
         return CreateFeedSource(automationWorkflowId, feedSubscriptionId);

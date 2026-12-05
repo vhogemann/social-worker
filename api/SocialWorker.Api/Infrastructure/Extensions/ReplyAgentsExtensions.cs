@@ -1,7 +1,7 @@
 using System;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using SocialWorker.Api.Features.BackgroundTasks.Abstractions;
+using SocialWorker.BackgroundTasks.Abstractions;
 using SocialWorker.Api.Features.ReplyAgents;
 using SocialWorker.Api.Features.ReplyAgents.Abstractions;
 using SocialWorker.Api.Features.ReplyAgents.Adapters;

@@ -20,16 +20,26 @@ This document provides the technical architecture, directory ownership map, and 
 
 ```
 api/
-├── Dockerfile                         # Production multi-stage build (SDK -> runtime)
-├── SocialWorker.Api/
+├── Dockerfile                         # Production multi-stage build for SocialWorker.Api
+├── Dockerfile.video-api               # Production multi-stage build for SocialWorker.VideoApi
+├── SocialWorker.sln                   # Multi-project .NET 10 solution
+├── SocialWorker.BackgroundTasks/      # Shared durable PostgreSQL SKIP LOCKED queue & worker host
+├── SocialWorker.AgentCore/            # Shared OpenAI-compatible LLM adapter, IAgentTool, SSE writer & tool loop
+├── SocialWorker.Mcp/                  # Shared MCP JSON-RPC 2.0 + SSE/HTTP host & AgentToolMcpAdapter
+├── SocialWorker.VisualClients/        # Shared ImageEngineClient, OpenRouterImageClient & ChartDatasources
+├── SocialWorker.Api/                  # Main social workflows, publishing, reply agents, central OAuth 2.1
 │   ├── Program.cs                     # WebApplication builder, DI container configuration, middleware pipeline
 │   ├── Data/
-│   │   ├── AppDbContext.cs            # EF Core DbContext with model definitions & query filters
+│   │   ├── AppDbContext.cs            # EF Core DbContext implementing IBackgroundTaskDbContext
 │   │   ├── Entities/                  # Core domain entities (Draft, Source, Post, Account, Schedule, etc.)
 │   │   └── Migrations/                # Version-controlled EF Core SQL migrations
 │   ├── Features/                      # Vertical slice feature folders
 │   └── Infrastructure/                # Cross-cutting concerns (Auth, Llm, Markdown, Platforms, Security, Services)
-└── SocialWorker.Api.Tests/            # Comprehensive unit and integration test suite (1071 tests)
+├── SocialWorker.VideoApi/             # Dedicated Video Editing Studio Minimal API (port 8105)
+│   ├── Program.cs                     # JWT Bearer auth, DbUp ("VideoStudioSchemaVersions"), worker "worker-video", MCP `/api/videos/mcp`
+│   ├── Data/                          # VideoStudioDbContext : IBackgroundTaskDbContext & 0001_init_video_studio.sql
+│   └── Features/                      # Resumable uploads, EDL builder/validator, media pipeline, visual assets, AI editing agent & 7 tools
+└── SocialWorker.*.Tests/              # Unit & integration test suites (1126 tests total)
 ```
 
 ### Entry & Startup Sequence
@@ -104,11 +114,11 @@ Threads are authored as CommonMark documents where posts are separated by horizo
 All commands must be executed within Docker containers via the `tooling` profile:
 
 ```bash
-# Build API project
-docker compose --profile tooling run --rm dotnet build
+# Build entire .NET solution (API + shared platform libraries)
+docker compose --profile tooling run --rm dotnet build ../SocialWorker.sln
 
-# Run full test suite (1096 tests)
-docker compose --profile tooling run --rm dotnet test ../SocialWorker.Api.Tests/SocialWorker.Api.Tests.csproj
+# Run full solution test suite (1126 tests)
+docker compose --profile tooling run --rm dotnet test ../SocialWorker.sln
 
 # Run single test class or filter
 docker compose --profile tooling run --rm dotnet test ../SocialWorker.Api.Tests/SocialWorker.Api.Tests.csproj --filter "FullyQualifiedName~ReplyAgents"

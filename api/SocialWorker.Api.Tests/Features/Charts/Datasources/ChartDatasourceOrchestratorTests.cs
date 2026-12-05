@@ -5,8 +5,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging.Abstractions;
-using SocialWorker.Api.Features.Charts.Datasources.Models;
-using SocialWorker.Api.Features.Charts.Datasources.Services;
+using SocialWorker.VisualClients.Charts.Datasources.Models;
+using SocialWorker.VisualClients.Charts.Datasources.Services;
 using SocialWorker.Api.Features.Charts.Models;
 using Xunit;
 

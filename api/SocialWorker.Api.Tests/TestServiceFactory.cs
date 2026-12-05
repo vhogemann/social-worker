@@ -3,7 +3,7 @@ using System.Net;
 using System.Net.Http;
 using Microsoft.Extensions.DependencyInjection;
 using SocialWorker.Api.Data;
-using SocialWorker.Api.Features.BackgroundTasks.Abstractions;
+using SocialWorker.BackgroundTasks.Abstractions;
 using SocialWorker.Api.Features.Drafts;
 using SocialWorker.Api.Features.Media;
 using SocialWorker.Api.Features.Sources;

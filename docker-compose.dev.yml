@@ -26,8 +26,23 @@ services:
       - ./api:/src
       - ./uploads:/app/uploads
       - ./transcripts:/app/transcripts
+      - ./videos:/videos:ro
       - ./SYSTEM_PROMPT.md:/app/SYSTEM_PROMPT.md:ro
       - api-dataprotection-keys:/root/.aspnet/DataProtection-Keys
+      - nuget_dev_cache:/root/.nuget/packages
+
+  video-api:
+    image: mcr.microsoft.com/dotnet/sdk:10.0
+    working_dir: /src/SocialWorker.VideoApi
+    command: ["dotnet", "watch", "--non-interactive", "run", "--no-launch-profile"]
+    environment:
+      DOTNET_USE_POLLING_FILE_WATCHER: "1"
+      ASPNETCORE_URLS: http://+:8080
+      ASPNETCORE_ENVIRONMENT: Development
+    volumes:
+      - ./api:/src
+      - ./videos:/videos
+      - ./transcripts:/app/transcripts
       - nuget_dev_cache:/root/.nuget/packages
 
   web:
@@ -35,6 +50,7 @@ services:
     working_dir: /app
     environment:
       VITE_API_TARGET: http://api:8080
+      VITE_VIDEO_API_TARGET: http://video-api:8080
       CHOKIDAR_USEPOLLING: "1"
       WATCHPACK_POLLING: "true"
     entrypoint: ["sh", "-c"]

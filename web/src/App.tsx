@@ -6,6 +6,9 @@ import { WorkflowDetailPage } from "./components/WorkflowDetail/WorkflowDetailPa
 import { WorkflowEditorPage } from "./components/WorkflowsPanel/WorkflowEditorPage";
 import { DraftsPage } from "./components/Drafts/DraftsPage";
 import { ComposerPage } from "./components/Composer/ComposerPage";
+import { VideoProjectsPage } from "./components/VideoStudio/VideoProjectsPage";
+import { VideoCapturePage } from "./components/VideoStudio/VideoCapturePage";
+import { VideoStudioPage } from "./components/VideoStudio/VideoStudioPage";
 import { TemplateStudioPage } from "./components/TemplateStudio/TemplateStudioPage";
 import { TemplateEditorPage } from "./components/TemplateStudio/TemplateEditorPage";
 import { SourcesLibraryPage } from "./components/SourcesLibrary/SourcesLibraryPage";
@@ -42,6 +45,9 @@ export default function App() {
           <Route path="/workflows/:workflowId/draft/:draftId" element={<ComposerPage />} />
           <Route path="/workflows/:workflowId/draft/:draftId/variant/:variantId" element={<ComposerPage />} />
           <Route path="/drafts" element={<DraftsPage />} />
+          <Route path="/videos" element={<VideoProjectsPage />} />
+          <Route path="/videos/new" element={<VideoCapturePage />} />
+          <Route path="/videos/:id" element={<VideoStudioPage />} />
           <Route path="/composer" element={<ComposerPage />} />
           <Route path="/draft/:draftId" element={<ComposerPage />} />
           <Route path="/draft/:draftId/variant/:variantId" element={<ComposerPage />} />

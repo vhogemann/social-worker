@@ -1,4 +1,5 @@
 using System;
+using SocialWorker.BackgroundTasks.Entities;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
@@ -13,8 +14,8 @@ using SocialWorker.Api.Features.Chat;
 using SocialWorker.Api.Features.Drafts;
 using SocialWorker.Api.Features.Media;
 using SocialWorker.Api.Features.Publishing.Bluesky;
-using SocialWorker.Api.Features.BackgroundTasks.Abstractions;
-using SocialWorker.Api.Features.BackgroundTasks.Models;
+using SocialWorker.BackgroundTasks.Abstractions;
+using SocialWorker.BackgroundTasks.Models;
 using SocialWorker.Api.Features.Sources;
 using SocialWorker.Api.Infrastructure.Llm;
 using Xunit;
@@ -229,9 +230,9 @@ public sealed class DraftsServiceTests : SqliteTestBase
             new LlmProviderService(),
             NullLogger<SocialWorker.Api.Features.Drafts.Handlers.DraftChatSummaryTaskHandler>.Instance);
 
-        var context = new SocialWorker.Api.Features.BackgroundTasks.Services.TaskExecutionContext(task, "test-worker", queue, CancellationToken.None);
+        var context = new SocialWorker.BackgroundTasks.Services.TaskExecutionContext(task, "test-worker", queue, CancellationToken.None);
         var result = await handler.ExecuteRawAsync(task.PayloadJson, context, CancellationToken.None);
-        Assert.Equal(SocialWorker.Api.Features.BackgroundTasks.Models.TaskOutcome.Success, result.Outcome);
+        Assert.Equal(SocialWorker.BackgroundTasks.Models.TaskOutcome.Success, result.Outcome);
 
         var reloaded = await db.Drafts.FirstAsync(d => d.Id == draft.Id);
         Assert.Equal("Condensed summary of the earlier conversation.", reloaded.ChatSummary);

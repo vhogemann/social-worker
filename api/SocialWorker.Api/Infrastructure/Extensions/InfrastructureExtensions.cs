@@ -44,10 +44,19 @@ static partial class ServiceCollectionExtensions
 
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddSingleton<SocialWorker.Api.Infrastructure.Services.IAppUrlResolver, SocialWorker.Api.Infrastructure.Services.AppUrlResolver>();
-        builder.Services.AddSingleton<Features.Mcp.Services.McpSessionManager>();
+        builder.Services.AddSingleton<SocialWorker.Mcp.Services.McpSessionManager>();
         builder.Services.AddScoped<Features.Mcp.Services.McpToolRegistry>();
+        builder.Services.AddScoped<SocialWorker.Mcp.Abstractions.IMcpToolProvider>(sp => sp.GetRequiredService<Features.Mcp.Services.McpToolRegistry>());
         builder.Services.AddScoped<Features.Mcp.Services.McpResourceRegistry>();
-        builder.Services.AddScoped<Features.Mcp.Services.McpServer>();
+        builder.Services.AddScoped<SocialWorker.Mcp.Abstractions.IMcpResourceProvider>(sp => sp.GetRequiredService<Features.Mcp.Services.McpResourceRegistry>());
+        builder.Services.AddSingleton<SocialWorker.Mcp.Abstractions.IMcpPromptProvider, Features.Mcp.Services.SocialWorkerMcpPromptProvider>();
+        builder.Services.AddSingleton(new SocialWorker.Mcp.Abstractions.McpServerOptions
+        {
+            ServerName = "SocialWorker",
+            ServerVersion = "1.0.0",
+            ProtocolVersion = "2024-11-05"
+        });
+        builder.Services.AddScoped<SocialWorker.Mcp.Services.McpServer>();
         builder.Services.AddSingleton<Features.Mcp.Auth.McpOAuthStore>();
         builder.Services.AddScoped<Features.Mcp.Auth.McpOAuthService>();
 

@@ -15,7 +15,6 @@ using SocialWorker.Api.Features.Chat.Tools;
 using SocialWorker.Api.Features.ReplyAgents.Abstractions;
 using SocialWorker.Api.Features.ReplyAgents.Models;
 using SocialWorker.Api.Infrastructure.Llm;
-using SocialWorker.Api.Infrastructure.Search;
 
 namespace SocialWorker.Api.Features.ReplyAgents.Services;
 

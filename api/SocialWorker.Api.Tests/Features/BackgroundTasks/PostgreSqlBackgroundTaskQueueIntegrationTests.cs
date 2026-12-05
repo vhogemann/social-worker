@@ -1,4 +1,6 @@
 using System;
+using SocialWorker.BackgroundTasks.Abstractions;
+using SocialWorker.BackgroundTasks.Entities;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -8,8 +10,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using SocialWorker.Api.Data;
 using SocialWorker.Api.Data.Entities;
-using SocialWorker.Api.Features.BackgroundTasks.Models;
-using SocialWorker.Api.Features.BackgroundTasks.Services;
+using SocialWorker.BackgroundTasks.Models;
+using SocialWorker.BackgroundTasks.Services;
 using Xunit;
 
 namespace SocialWorker.Api.Tests.Features.BackgroundTasks;
@@ -22,6 +24,7 @@ public sealed class PostgreSqlBackgroundTaskQueueIntegrationTests : PostgreSqlIn
     {
         var services = new ServiceCollection();
         services.AddScoped(_ => CreateDbContext());
+        services.AddScoped<IBackgroundTaskDbContext>(sp => sp.GetRequiredService<AppDbContext>());
         var sp = services.BuildServiceProvider();
         var scopeFactory = sp.GetRequiredService<IServiceScopeFactory>();
         return new PostgresBackgroundTaskQueue(scopeFactory, NullLogger<PostgresBackgroundTaskQueue>.Instance);

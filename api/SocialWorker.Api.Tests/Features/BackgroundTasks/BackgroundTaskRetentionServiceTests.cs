@@ -1,4 +1,5 @@
 using System;
+using SocialWorker.BackgroundTasks.Entities;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
@@ -6,7 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using SocialWorker.Api.Data;
 using SocialWorker.Api.Data.Entities;
-using SocialWorker.Api.Features.BackgroundTasks.Models;
+using SocialWorker.BackgroundTasks.Models;
 using SocialWorker.Api.Features.BackgroundTasks.Services;
 using Xunit;
 

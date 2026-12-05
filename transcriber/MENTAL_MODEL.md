@@ -19,7 +19,7 @@ transcriber/
 ├── Dockerfile                         # Python 3.11 slim image + ffmpeg + Whisper cache
 ├── main.py                            # FastAPI application and audio processing logic
 ├── requirements.txt                   # Pinned Python dependencies
-└── tests/                             # Integration tests
+│   └── tests/                             # Unit & integration tests (test_transcribe_file.py, test_whisper_local_integration.py)
 ```
 
 ### 1. Ingestion Pipeline (`POST /extract-transcript`)
@@ -78,6 +78,18 @@ Response:
 }
 ```
 
+### `POST /transcribe-file`
+Transcribes a local audio or video file under `VIDEOS_DIR` (`/videos`) with word-level timestamps (`word_timestamps=True`) for Video Editing Studio EDL generation:
+```json
+{
+  "filePath": "projects/<id>/audio.wav",
+  "outputPath": "videos/<id>.json",
+  "language": "en",
+  "wordTimestamps": true
+}
+```
+Persists JSON with segment `words: [{ word, start, end, probability }]` under `TRANSCRIPTS_DIR`.
+
 ## Environment Configuration
 
 | Variable | Default | Purpose |
@@ -97,6 +109,6 @@ The service runs under Docker Compose. To test the container or integration:
 # Verify health check
 curl http://localhost:8102/health
 
-# Run service container tests inside Docker
-docker compose exec transcriber pytest tests/
+# Run service unit tests inside Docker
+docker compose --profile tooling run --rm --build transcriber-test
 ```

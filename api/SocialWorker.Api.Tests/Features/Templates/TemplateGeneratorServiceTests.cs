@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using SocialWorker.Api.Features.Chat;
 using SocialWorker.Api.Features.Chat.Adapters;
-using SocialWorker.Api.Features.ImageEngine;
+using SocialWorker.VisualClients.ImageEngine;
 using SocialWorker.Api.Features.Templates.Services;
 using SocialWorker.Api.Tests.Features.ImageEngine;
 using Xunit;
@@ -110,10 +110,10 @@ public sealed class TemplateGeneratorServiceTests
         public Task<ImageTransformResult> FormatAspectRatioAsync(Stream stream, string mimeType, string targetRatio = "1:1", string fitMode = "blur_padding", CancellationToken ct = default)
             => Task.FromResult(new ImageTransformResult(new byte[] { 1 }, 1080, 1080, mimeType));
 
-        public Task<byte[]> RenderChartAsync(SocialWorker.Api.Features.Charts.Models.ChartRenderRequest request, CancellationToken ct = default)
+        public Task<byte[]> RenderChartAsync(ChartRenderRequest request, CancellationToken ct = default)
             => Task.FromResult(new byte[] { 1, 2, 3, 4 });
 
-        public Task<byte[]> RenderDiagramAsync(SocialWorker.Api.Features.Diagrams.Models.DiagramRenderRequest request, CancellationToken ct = default)
+        public Task<byte[]> RenderDiagramAsync(DiagramRenderRequest request, CancellationToken ct = default)
             => Task.FromResult(new byte[] { 1, 2, 3, 4 });
 
         public Task<bool> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult(true);

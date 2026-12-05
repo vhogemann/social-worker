@@ -89,6 +89,10 @@ public static class WorkflowsEndpoint
                         }
                         workflow.WorkflowSources.Add(AutomationWorkflowSource.CreateWorkflowHighlightsSource(workflow.Id, sourceWfId ?? Guid.Empty, src.ConfigurationJson));
                     }
+                    else if (src.Kind == WorkflowSourceKind.VideoStudio)
+                    {
+                        workflow.WorkflowSources.Add(AutomationWorkflowSource.CreateVideoStudioSource(workflow.Id, src.ConfigurationJson));
+                    }
                 }
             }
             else if (req.FeedSubscriptionIds != null && req.FeedSubscriptionIds.Count > 0)
@@ -215,6 +219,10 @@ public static class WorkflowsEndpoint
                             if (!exists) sourceWfId = null;
                         }
                         db.AutomationWorkflowSources.Add(AutomationWorkflowSource.CreateWorkflowHighlightsSource(workflow.Id, sourceWfId ?? Guid.Empty, src.ConfigurationJson));
+                    }
+                    else if (src.Kind == WorkflowSourceKind.VideoStudio)
+                    {
+                        db.AutomationWorkflowSources.Add(AutomationWorkflowSource.CreateVideoStudioSource(workflow.Id, src.ConfigurationJson));
                     }
                 }
             }
@@ -372,7 +380,7 @@ public static class WorkflowsEndpoint
         group.MapPost("/{id:guid}/retry-failed", async (
             ClaimsPrincipal principal,
             AppDbContext db,
-            SocialWorker.Api.Features.BackgroundTasks.Abstractions.IBackgroundTaskQueue queue,
+            SocialWorker.BackgroundTasks.Abstractions.IBackgroundTaskQueue queue,
             Guid id,
             CancellationToken ct) =>
         {
@@ -400,7 +408,7 @@ public static class WorkflowsEndpoint
                 await queue.EnqueueAsync(
                     SocialWorker.Api.Features.Workflows.Handlers.WorkflowDraftRetryTaskHandler.TaskTypeName,
                     new SocialWorker.Api.Features.Workflows.Handlers.WorkflowDraftRetryPayload(draft.Id),
-                    SocialWorker.Api.Features.BackgroundTasks.Models.EnqueueTaskOptions.WithDeduplication($"workflow-draft-retry:{draft.Id}"),
+                    SocialWorker.BackgroundTasks.Models.EnqueueTaskOptions.WithDeduplication($"workflow-draft-retry:{draft.Id}"),
                     ct);
 
                 retriedCount++;
@@ -417,7 +425,7 @@ public static class WorkflowsEndpoint
         group.MapPost("/{id:guid}/drafts/{draftId:guid}/retry", async (
             ClaimsPrincipal principal,
             AppDbContext db,
-            SocialWorker.Api.Features.BackgroundTasks.Abstractions.IBackgroundTaskQueue queue,
+            SocialWorker.BackgroundTasks.Abstractions.IBackgroundTaskQueue queue,
             Guid id,
             Guid draftId,
             CancellationToken ct) =>
@@ -446,7 +454,7 @@ public static class WorkflowsEndpoint
             await queue.EnqueueAsync(
                 SocialWorker.Api.Features.Workflows.Handlers.WorkflowDraftRetryTaskHandler.TaskTypeName,
                 new SocialWorker.Api.Features.Workflows.Handlers.WorkflowDraftRetryPayload(draft.Id),
-                SocialWorker.Api.Features.BackgroundTasks.Models.EnqueueTaskOptions.WithDeduplication($"workflow-draft-retry:{draft.Id}"),
+                SocialWorker.BackgroundTasks.Models.EnqueueTaskOptions.WithDeduplication($"workflow-draft-retry:{draft.Id}"),
                 ct);
 
             return Results.Ok(new ApiSuccessResponse(true, "Draft queued for retry."));
@@ -513,7 +521,7 @@ public sealed record WorkflowSourceDto(
             s.Id,
             s.Kind,
             s.FeedSubscriptionId,
-            s.Kind == WorkflowSourceKind.Feed ? (s.FeedSubscription?.Title ?? "") : (s.Kind == WorkflowSourceKind.WorkflowHighlights ? (s.SourceWorkflow?.Title ?? "") : ""),
+            s.Kind == WorkflowSourceKind.Feed ? (s.FeedSubscription?.Title ?? "") : (s.Kind == WorkflowSourceKind.WorkflowHighlights ? (s.SourceWorkflow?.Title ?? "") : (s.Kind == WorkflowSourceKind.VideoStudio ? "Video Studio" : "")),
             s.FeedSubscription?.FeedUrl,
             s.SourceWorkflowId,
             s.SourceWorkflow?.Title,

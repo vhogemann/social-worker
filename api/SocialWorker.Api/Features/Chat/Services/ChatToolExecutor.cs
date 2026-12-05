@@ -50,7 +50,4 @@ public sealed class ChatToolExecutor
             return ToolExecutionResult.Error(inner.Message);
         }
     }
-
-    public sealed record ToolErrorPayload(
-        [property: System.Text.Json.Serialization.JsonPropertyName("error")] string Error);
 }

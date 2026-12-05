@@ -4,7 +4,6 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
-using SocialWorker.Api.Infrastructure.Search;
 
 namespace SocialWorker.Api.Features.Chat.Tools;
 

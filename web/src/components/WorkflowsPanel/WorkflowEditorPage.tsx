@@ -93,6 +93,8 @@ export const WorkflowEditorPage: React.FC = () => {
   const [selectedFeedIds, setSelectedFeedIds] = useState<string[]>([]);
   const [selectedSourceWorkflowIds, setSelectedSourceWorkflowIds] = useState<string[]>([]);
   const [lookbackDays, setLookbackDays] = useState(7);
+  const [videoStudioRequiredTags, setVideoStudioRequiredTags] = useState("");
+  const [videoStudioAttachAssets, setVideoStudioAttachAssets] = useState(true);
   const [destinations, setDestinations] = useState<WorkflowDestinationItem[]>([]);
   const [workflowScheduleId, setWorkflowScheduleId] = useState<string | null>(null);
   const [minRelevanceScore, setMinRelevanceScore] = useState<number>(7);
@@ -133,7 +135,24 @@ export const WorkflowEditorPage: React.FC = () => {
           setMinRelevanceScore(wf.minRelevanceScore ?? 7);
 
           const hasHighlights = wf.sources.some((s) => s.kind === "WorkflowHighlights");
-          if (hasHighlights) {
+          const videoSource = wf.sources.find((s) => s.kind === "VideoStudio");
+          if (videoSource) {
+            setSourceKind("VideoStudio");
+            let reqTags = "";
+            let attachAssets = true;
+            if (videoSource.configurationJson) {
+              try {
+                const parsed = JSON.parse(videoSource.configurationJson);
+                if (Array.isArray(parsed.requiredTags)) reqTags = parsed.requiredTags.join(", ");
+                if (typeof parsed.attachVisualAssets === "boolean") attachAssets = parsed.attachVisualAssets;
+              } catch {}
+            }
+            setVideoStudioRequiredTags(reqTags);
+            setVideoStudioAttachAssets(attachAssets);
+            setSelectedFeedIds([]);
+            setSelectedSourceWorkflowIds([]);
+            setLookbackDays(7);
+          } else if (hasHighlights) {
             setSourceKind("WorkflowHighlights");
             const hlSources = wf.sources.filter((s) => s.kind === "WorkflowHighlights");
             const wfIds: string[] = [];
@@ -298,6 +317,20 @@ export const WorkflowEditorPage: React.FC = () => {
           kind: "Feed" as const,
           feedSubscriptionId: feedId
         }));
+      } else if (sourceKind === "VideoStudio") {
+        const requiredTags = videoStudioRequiredTags
+          .split(",")
+          .map((t) => t.trim())
+          .filter(Boolean);
+        sourcesPayload = [
+          {
+            kind: "VideoStudio" as const,
+            configurationJson: JSON.stringify({
+              requiredTags: requiredTags.length > 0 ? requiredTags : null,
+              attachVisualAssets: videoStudioAttachAssets
+            })
+          }
+        ];
       } else {
         sourcesPayload = selectedSourceWorkflowIds.map((wfId) => ({
           kind: "WorkflowHighlights" as const,
@@ -387,7 +420,7 @@ export const WorkflowEditorPage: React.FC = () => {
                   const isActive = activeTab === t.id;
                   let badge = null;
                   if (t.id === "sources") {
-                    badge = sourceKind === "Feed" ? selectedFeedIds.length : selectedSourceWorkflowIds.length;
+                    badge = sourceKind === "Feed" ? selectedFeedIds.length : sourceKind === "VideoStudio" ? 1 : selectedSourceWorkflowIds.length;
                   } else if (t.id === "destinations") {
                     badge = destinations.length;
                   } else if (t.id === "relevance") {
@@ -427,7 +460,7 @@ export const WorkflowEditorPage: React.FC = () => {
           <div className="px-3 py-2 border border-border rounded-lg bg-bg/40 text-xs font-mono">
             <div className="text-[10px] text-muted uppercase tracking-wider mb-0.5">Configuration Summary</div>
             <div className="text-foreground text-[11px] truncate">
-              {sourceKind === "Feed" ? `${selectedFeedIds.length} feeds` : "Highlights mode"} · {destinations.length} destination{destinations.length === 1 ? "" : "s"}
+              {sourceKind === "Feed" ? `${selectedFeedIds.length} feeds` : sourceKind === "VideoStudio" ? "Video Studio" : "Highlights mode"} · {destinations.length} destination{destinations.length === 1 ? "" : "s"}
             </div>
             <div className="text-muted text-[10px] mt-1">
               Threshold: {minRelevanceScore === 0 ? "Off" : `${minRelevanceScore}/10`}
@@ -594,6 +627,10 @@ export const WorkflowEditorPage: React.FC = () => {
                 onToggleSourceWorkflow={handleToggleSourceWorkflow}
                 lookbackDays={lookbackDays}
                 onLookbackDaysChange={setLookbackDays}
+                videoStudioRequiredTags={videoStudioRequiredTags}
+                onVideoStudioRequiredTagsChange={setVideoStudioRequiredTags}
+                videoStudioAttachAssets={videoStudioAttachAssets}
+                onVideoStudioAttachAssetsChange={setVideoStudioAttachAssets}
               />
             )}
 

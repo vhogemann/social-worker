@@ -65,6 +65,8 @@ services:
       Instagram__CallerUserId: ${INSTAGRAM__CALLERUSERID:-}
       Instagram__RssHubBaseUrl: ${INSTAGRAM__RSSHUBBASEURL:-http://rsshub:1200}
       Instagram__PreferRssHub: ${INSTAGRAM__PREFERRSSHUB:-true}
+      VideoStudio__BaseUrl: http://video-api:8080
+      VideoStudio__InternalServiceKey: ${VideoStudio__InternalServiceKey:-}
       DEMO_LLM_PROFILE: ${DEMO_LLM_PROFILE:-}
     depends_on:
       db:
@@ -78,6 +80,7 @@ services:
     volumes:
       - ./uploads:/app/uploads
       - ./transcripts:/app/transcripts
+      - ./videos:/videos:ro
       - ./config:/app/config:ro
       - ./SYSTEM_PROMPT.md:/app/SYSTEM_PROMPT.md:ro
       - api-dataprotection-keys:/root/.aspnet/DataProtection-Keys
@@ -130,6 +133,7 @@ services:
       - "8102:8000"
     environment:
       TRANSCRIPTS_DIR: /transcripts
+      VIDEOS_DIR: /videos
       WHISPER_MODEL: ${TRANSCRIBER__WhisperModel:-base}
       SUMMARY_ENGINE: ${TRANSCRIBER__SummaryEngine:-disabled}
       SUMMARY_URL: ${TRANSCRIBER__SummaryUrl:-}
@@ -138,7 +142,60 @@ services:
       SUMMARY_MAX_CHARS: ${TRANSCRIBER__SummaryMaxChars:-12000}
     volumes:
       - ./transcripts:/transcripts
+      - ./videos:/videos:ro
       - ${WHISPER_CACHE_DIR:-./whisper-cache}:/root/.cache/whisper
+    restart: unless-stopped
+
+  video-engine:
+    build:
+      context: ./video-engine
+      dockerfile: Dockerfile
+    ports:
+      - "8104:8000"
+    environment:
+      VIDEOS_DIR: /videos
+      FFMPEG_ENCODER: ${VIDEO_ENGINE__Encoder:-auto}
+      MAX_CONCURRENT_RENDERS: ${VIDEO_ENGINE__MaxConcurrentRenders:-1}
+    volumes:
+      - ./videos:/videos
+    restart: unless-stopped
+
+  video-api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile.video-api
+    ports:
+      - "8105:8080"
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__Default: Host=db;Database=socialworker;Username=postgres;Password=postgres
+      Auth__JwtSecret: ${Auth__JwtSecret}
+      VideoStudio__VideosRootPath: /videos
+      VideoStudio__TranscriptsRootPath: /app/transcripts
+      VideoStudio__UploadsRootPath: /app/uploads
+      VideoStudio__VideoEngineBaseUrl: http://video-engine:8000
+      VideoStudio__TranscriberBaseUrl: http://transcriber:8000
+      VideoStudio__InternalServiceKey: ${VideoStudio__InternalServiceKey:-}
+      ImageEngine__BaseUrl: http://image-engine:8000
+      Search__Provider: ${Search__Provider:-SearXng}
+      Search__BraveApiKey: ${Search__BraveApiKey:-}
+      Search__SearXngBaseUrl: http://searxng:8080
+      LLM__BaseUrl: ${LLM__BaseUrl:-https://openrouter.ai/api/v1}
+      LLM__ApiKey: ${LLM__ApiKey:-}
+      LLM__Model: ${LLM__Model:-anthropic/claude-3.5-sonnet}
+    volumes:
+      - ./videos:/videos
+      - ./transcripts:/app/transcripts
+      - ./uploads:/app/uploads:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      video-engine:
+        condition: service_started
+      transcriber:
+        condition: service_started
+      image-engine:
+        condition: service_started
     restart: unless-stopped
 
   image-engine:
@@ -201,6 +258,29 @@ services:
       - ./api:/src
       - ./docs:/docs:ro
       - nuget-tooling-cache:/root/.nuget/packages
+    profiles:
+      - tooling
+
+  video-engine-test:
+    build:
+      context: ./video-engine
+      dockerfile: Dockerfile
+    working_dir: /app
+    volumes:
+      - ./video-engine:/app
+    command: ["pytest", "-v", "tests/"]
+    profiles:
+      - tooling
+
+  transcriber-test:
+    build:
+      context: ./transcriber
+      dockerfile: Dockerfile
+    working_dir: /app
+    volumes:
+      - ./transcriber/main.py:/app/main.py:ro
+      - ./transcriber/tests:/app/tests:ro
+    command: ["python", "-m", "unittest", "discover", "-s", "tests", "-v"]
     profiles:
       - tooling
 

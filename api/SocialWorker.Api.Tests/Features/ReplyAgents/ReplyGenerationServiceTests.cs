@@ -11,7 +11,6 @@ using SocialWorker.Api.Features.Chat.Models;
 using SocialWorker.Api.Features.ReplyAgents.Models;
 using SocialWorker.Api.Features.ReplyAgents.Services;
 using SocialWorker.Api.Infrastructure.Llm;
-using SocialWorker.Api.Infrastructure.Search;
 using SocialWorker.Api.Features.Sources;
 using Xunit;
 

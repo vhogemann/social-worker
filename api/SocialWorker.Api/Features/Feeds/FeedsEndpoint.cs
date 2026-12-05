@@ -12,7 +12,7 @@ using Microsoft.EntityFrameworkCore;
 using SocialWorker.Api.Data;
 using SocialWorker.Api.Data.Entities;
 using SocialWorker.Api.Features.Auth;
-using SocialWorker.Api.Features.BackgroundTasks.Abstractions;
+using SocialWorker.BackgroundTasks.Abstractions;
 using SocialWorker.Api.Features.Feeds.Handlers;
 using SocialWorker.Api.Infrastructure;
 using SocialWorker.Api.Infrastructure.Validation;

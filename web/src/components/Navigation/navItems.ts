@@ -6,6 +6,7 @@ import CalendarMonthOutlinedIcon from "@mui/icons-material/CalendarMonthOutlined
 import EditNoteOutlinedIcon from "@mui/icons-material/EditNoteOutlined";
 import DashboardCustomizeOutlinedIcon from "@mui/icons-material/DashboardCustomizeOutlined";
 import SourceOutlinedIcon from "@mui/icons-material/SourceOutlined";
+import VideoLibraryOutlinedIcon from "@mui/icons-material/VideoLibraryOutlined";
 import TerminalOutlinedIcon from "@mui/icons-material/TerminalOutlined";
 import SettingsOutlinedIcon from "@mui/icons-material/SettingsOutlined";
 
@@ -22,6 +23,7 @@ export const NAV_ITEMS: NavItemConfig[] = [
   { label: "Outbox", to: "/outbox", match: ["/outbox"], icon: OutboxOutlinedIcon },
   { label: "Calendar", to: "/calendar", match: ["/calendar"], icon: CalendarMonthOutlinedIcon },
   { label: "Drafts", to: "/drafts", match: ["/drafts", "/draft", "/composer"], icon: EditNoteOutlinedIcon },
+  { label: "Videos", to: "/videos", match: ["/videos"], icon: VideoLibraryOutlinedIcon },
   { label: "Templates", to: "/templates", match: ["/templates"], icon: DashboardCustomizeOutlinedIcon },
   { label: "Sources", to: "/sources", match: ["/sources"], icon: SourceOutlinedIcon },
   { label: "Logs", to: "/logs", match: ["/logs"], icon: TerminalOutlinedIcon },

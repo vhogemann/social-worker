@@ -171,7 +171,7 @@ public sealed class ThreadSegmentDocument
                 }
                 break;
 
-            case CodeBlock codeBlock:
+            case Markdig.Syntax.CodeBlock codeBlock:
                 foreach (var line in codeBlock.Lines.Lines)
                 {
                     if (line.Slice.Text != null)

@@ -8,7 +8,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using SocialWorker.Api.Data;
 using SocialWorker.Api.Data.Entities;
-using SocialWorker.Api.Features.ImageEngine;
+using SocialWorker.VisualClients.ImageEngine;
 using SocialWorker.Api.Features.Media;
 using SocialWorker.Api.Features.Media.Models;
 using SocialWorker.Api.Features.Media.Services;

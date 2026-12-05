@@ -1,7 +1,13 @@
 import { apiFetch } from "./client";
 import type { FeedQueueItemDto } from "./feeds";
 
-export type WorkflowSourceKind = "Feed" | "WorkflowHighlights" | "Webhook" | "EmailInbox" | "Telegram";
+export type WorkflowSourceKind =
+  | "Feed"
+  | "WorkflowHighlights"
+  | "Webhook"
+  | "EmailInbox"
+  | "Telegram"
+  | "VideoStudio";
 
 export interface WorkflowSourceDto {
   id?: string;

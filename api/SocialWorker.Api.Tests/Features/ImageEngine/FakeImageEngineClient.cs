@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
-using SocialWorker.Api.Features.ImageEngine;
+using SocialWorker.VisualClients.ImageEngine;
 
 namespace SocialWorker.Api.Tests.Features.ImageEngine;
 
@@ -46,10 +46,10 @@ public sealed class FakeImageEngineClient : IImageEngineClient
         return Task.FromResult(DummyBytes);
     }
 
-    public Func<SocialWorker.Api.Features.Charts.Models.ChartRenderRequest, Task<byte[]>>? RenderChartHandler { get; set; }
+    public Func<ChartRenderRequest, Task<byte[]>>? RenderChartHandler { get; set; }
 
     public Task<byte[]> RenderChartAsync(
-        SocialWorker.Api.Features.Charts.Models.ChartRenderRequest request,
+        ChartRenderRequest request,
         CancellationToken ct = default)
     {
         if (RenderChartHandler != null)
@@ -59,10 +59,10 @@ public sealed class FakeImageEngineClient : IImageEngineClient
         return Task.FromResult(DummyBytes);
     }
 
-    public Func<SocialWorker.Api.Features.Diagrams.Models.DiagramRenderRequest, Task<byte[]>>? RenderDiagramHandler { get; set; }
+    public Func<DiagramRenderRequest, Task<byte[]>>? RenderDiagramHandler { get; set; }
 
     public Task<byte[]> RenderDiagramAsync(
-        SocialWorker.Api.Features.Diagrams.Models.DiagramRenderRequest request,
+        DiagramRenderRequest request,
         CancellationToken ct = default)
     {
         if (RenderDiagramHandler != null)

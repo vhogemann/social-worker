@@ -1,5 +1,7 @@
+using Microsoft.Extensions.Options;
 using SocialWorker.Api.Features.Feeds;
 using SocialWorker.Api.Features.Feeds.Services;
+using SocialWorker.Api.Features.Workflows.Models;
 using SocialWorker.Api.Features.Workflows.Services;
 
 namespace SocialWorker.Api.Infrastructure.Extensions;
@@ -33,9 +35,18 @@ static partial class ServiceCollectionExtensions
         builder.Services.AddScoped<FeedAutoPublishService>();
         builder.Services.AddScoped<FeedOrchestrationService>();
         builder.Services.AddScoped<FeedPollingService>();
+        builder.Services.Configure<VideoStudioClientOptions>(builder.Configuration.GetSection(VideoStudioClientOptions.SectionName));
+        builder.Services.AddHttpClient<IVideoStudioClient, VideoStudioClient>((sp, client) =>
+        {
+            var opts = sp.GetRequiredService<IOptions<VideoStudioClientOptions>>().Value;
+            client.BaseAddress = new Uri(opts.BaseUrl);
+            client.Timeout = TimeSpan.FromSeconds(Math.Max(5, opts.TimeoutSeconds));
+        });
         builder.Services.AddScoped<SocialWorker.Api.Features.Workflows.Services.ISourceRelevanceEvaluator, SocialWorker.Api.Features.Workflows.Services.SourceRelevanceEvaluator>();
         builder.Services.AddScoped<SocialWorker.Api.Features.Workflows.Abstractions.IWorkflowSourceHandler, FeedWorkflowSourceHandler>();
         builder.Services.AddScoped<SocialWorker.Api.Features.Workflows.Abstractions.IWorkflowSourceHandler, DigestWorkflowSourceHandler>();
+        builder.Services.AddScoped<VideoStudioWorkflowSourceHandler>();
+        builder.Services.AddScoped<SocialWorker.Api.Features.Workflows.Abstractions.IWorkflowSourceHandler>(sp => sp.GetRequiredService<VideoStudioWorkflowSourceHandler>());
         builder.Services.AddScoped<SocialWorker.Api.Features.Workflows.IWorkflowPortabilityService, SocialWorker.Api.Features.Workflows.WorkflowPortabilityService>();
         builder.Services.AddSingleton<FeedPollingHostedService>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<FeedPollingHostedService>());
