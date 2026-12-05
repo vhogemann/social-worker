@@ -3,6 +3,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using SocialWorker.VisualClients.ImageEngine;
+using SocialWorker.VisualClients.LinkPreviews.Models;
 
 namespace SocialWorker.Api.Tests.Features.ImageEngine;
 
@@ -69,6 +70,13 @@ public sealed class FakeImageEngineClient : IImageEngineClient
         {
             return RenderDiagramHandler(request);
         }
+        return Task.FromResult(DummyBytes);
+    }
+
+    public Task<byte[]> RenderLinkCardAsync(
+        LinkCardRenderRequest request,
+        CancellationToken ct = default)
+    {
         return Task.FromResult(DummyBytes);
     }
 

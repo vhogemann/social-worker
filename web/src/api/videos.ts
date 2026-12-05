@@ -14,9 +14,22 @@ export type VideoProjectStatus =
 export type VideoUploadStatus = "Active" | "Assembling" | "Completed" | "Expired" | "Failed";
 export type VideoSourceClipStatus = "Uploading" | "Ingesting" | "Ready" | "Failed";
 export type VideoEdlRevisionAuthor = "Baseline" | "User" | "Agent";
-export type VideoVisualAssetKind = "Chart" | "Diagram" | "GeneratedImage" | "UploadedImage" | "TemplateCard" | "CodeBlock";
+export type VideoVisualAssetKind =
+  | "Chart"
+  | "Diagram"
+  | "GeneratedImage"
+  | "UploadedImage"
+  | "TemplateCard"
+  | "CodeBlock"
+  | "LinkCard";
+export type LinkCardLayout = "large" | "compact";
+export type LinkCardTheme = "dark" | "light";
 export type OverlayLayout = "fullscreen" | "pip_top_right" | "pip_bottom_right" | "split_top" | "lower_third";
 export type OverlayTransition = "none" | "fade";
+export type TextOverlayPreset = "title" | "callout" | "lower_third" | "badge";
+export type TextOverlayPosition = "top" | "center" | "bottom" | "top_left" | "top_right" | "bottom_left" | "bottom_right";
+export type CaptionStyle = "word_highlight" | "bold_outline" | "clean_bar";
+export type CaptionPosition = "bottom" | "center" | "top";
 
 export interface VideoEdlAudioSettings {
   normalizeLoudness: boolean;
@@ -52,6 +65,56 @@ export interface VideoEdlOverlay {
   transitionDurationMs: number;
 }
 
+export interface VideoEdlTextOverlay {
+  id: string;
+  text: string;
+  subtitle?: string | null;
+  timelineStart: number;
+  timelineEnd: number;
+  preset: TextOverlayPreset;
+  position: TextOverlayPosition;
+  fontScale: number;
+  color: string;
+  backgroundColor?: string | null;
+  backgroundOpacity: number;
+  transition: OverlayTransition;
+  transitionDurationMs: number;
+}
+
+export interface VideoEdlCaptionCueOverride {
+  index: number;
+  text?: string | null;
+  hidden: boolean;
+}
+
+export interface VideoEdlCaptionSettings {
+  enabled: boolean;
+  style: CaptionStyle;
+  position: CaptionPosition;
+  maxWordsPerCue: number;
+  fontScale: number;
+  uppercase: boolean;
+  primaryColor: string;
+  highlightColor: string;
+  cueOverrides: VideoEdlCaptionCueOverride[];
+}
+
+export interface VideoCaptionWordDto {
+  word: string;
+  start: number;
+  end: number;
+}
+
+export interface VideoCaptionCueDto {
+  index: number;
+  start: number;
+  end: number;
+  text: string;
+  words: VideoCaptionWordDto[];
+  isOverridden?: boolean;
+  isHidden?: boolean;
+}
+
 export interface VideoEdl {
   schemaVersion: number;
   aspectRatio: "16:9" | "9:16";
@@ -61,6 +124,8 @@ export interface VideoEdl {
   jumpCutSmoothing: VideoEdlJumpCutSettings;
   segments: VideoEdlSegment[];
   overlays: VideoEdlOverlay[];
+  textOverlays?: VideoEdlTextOverlay[];
+  captions?: VideoEdlCaptionSettings;
 }
 
 export interface SilenceIntervalDto {
@@ -177,6 +242,7 @@ export interface VideoProjectDetailDto {
   visualAssets: VideoVisualAssetDto[];
   revisions: VideoEdlRevisionDto[];
   sourceClips?: VideoSourceClipDto[] | null;
+  signedSubtitlesUrl?: string | null;
 }
 
 export interface UploadSessionResponse {
@@ -438,6 +504,18 @@ export async function deleteVideoClip(projectId: string, clipId: string): Promis
   if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to delete clip"));
 }
 
+export async function retryVideoClipIngest(
+  projectId: string,
+  clipId: string
+): Promise<VideoSourceClipDto> {
+  const res = await apiFetch(
+    `/api/videos/projects/${encodeURIComponent(projectId)}/clips/${encodeURIComponent(clipId)}/retry-ingest`,
+    { method: "POST" }
+  );
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to retry clip ingest"));
+  return res.json();
+}
+
 export async function getUploadSession(sessionId: string): Promise<UploadSessionResponse> {
   const res = await apiFetch(`/api/videos/uploads/sessions/${encodeURIComponent(sessionId)}`);
   if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to fetch upload session"));
@@ -570,4 +648,87 @@ export async function answerVideoQuestions(
   );
   if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to submit question answers"));
   await consumeChatDataStream(res, callbacks);
+}
+
+export interface LinkMetadataPreviewDto {
+  url: string;
+  domain: string;
+  siteName?: string | null;
+  title?: string | null;
+  description?: string | null;
+  imageUrl?: string | null;
+  publishedDate?: string | null;
+  fetchSucceeded: boolean;
+  warning?: string | null;
+}
+
+export interface RenderVideoLinkCardRequest {
+  url: string;
+  headline?: string | null;
+  excerpt?: string | null;
+  highlightQuote?: string | null;
+  siteName?: string | null;
+  publishedDate?: string | null;
+  badge?: string | null;
+  imageUrl?: string | null;
+  layout?: LinkCardLayout;
+  theme?: LinkCardTheme;
+  title?: string | null;
+}
+
+export async function fetchLinkMetadataPreview(url: string): Promise<LinkMetadataPreviewDto> {
+  const res = await apiFetch("/api/videos/link-preview/fetch", {
+    method: "POST",
+    body: JSON.stringify({ url }),
+  });
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to fetch link preview metadata"));
+  return res.json();
+}
+
+export async function createVideoLinkCardAsset(
+  projectId: string,
+  request: RenderVideoLinkCardRequest
+): Promise<VideoVisualAssetDto> {
+  const res = await apiFetch(
+    `/api/videos/projects/${encodeURIComponent(projectId)}/assets/link-card`,
+    {
+      method: "POST",
+      body: JSON.stringify(request),
+    }
+  );
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to create link preview card"));
+  return res.json();
+}
+
+export async function uploadVideoVisualAsset(
+  projectId: string,
+  file: File,
+  title?: string
+): Promise<VideoVisualAssetDto> {
+  const formData = new FormData();
+  formData.append("file", file);
+  if (title && title.trim()) {
+    formData.append("title", title.trim());
+  }
+
+  const res = await apiFetch(
+    `/api/videos/projects/${encodeURIComponent(projectId)}/assets/upload`,
+    {
+      method: "POST",
+      body: formData,
+    }
+  );
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to upload visual asset"));
+  return res.json();
+}
+
+export async function deleteVideoVisualAsset(
+  projectId: string,
+  assetId: string
+): Promise<void> {
+  const res = await apiFetch(
+    `/api/videos/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}`,
+    { method: "DELETE" }
+  );
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to delete visual asset"));
 }

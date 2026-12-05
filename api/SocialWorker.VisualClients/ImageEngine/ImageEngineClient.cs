@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using SocialWorker.VisualClients.Charts.Models;
 using SocialWorker.VisualClients.Diagrams.Models;
+using SocialWorker.VisualClients.LinkPreviews.Models;
 
 namespace SocialWorker.VisualClients.ImageEngine;
 
@@ -173,6 +174,24 @@ public sealed class ImageEngineClient : IImageEngineClient
 
             _logger.LogError("ImageEngine diagram render failed with status {Status}: {Error}", response.StatusCode, err);
             throw new InvalidOperationException($"Diagram render failed: {response.StatusCode} - {err}");
+        }
+
+        return await response.Content.ReadAsByteArrayAsync(ct);
+    }
+
+    public async Task<byte[]> RenderLinkCardAsync(
+        LinkCardRenderRequest request,
+        CancellationToken ct = default)
+    {
+        var json = JsonSerializer.Serialize(request);
+        using var content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
+
+        var response = await _httpClient.PostAsync("/render/link-card", content, ct);
+        if (!response.IsSuccessStatusCode)
+        {
+            var err = await response.Content.ReadAsStringAsync(ct);
+            _logger.LogError("ImageEngine link card render failed with status {Status}: {Error}", response.StatusCode, err);
+            throw new InvalidOperationException($"Link card render failed: {response.StatusCode} - {err}");
         }
 
         return await response.Content.ReadAsByteArrayAsync(ct);

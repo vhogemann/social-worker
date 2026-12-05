@@ -7,6 +7,7 @@ import { transformRoutes } from './routes/transform.js';
 import { renderRoutes } from './routes/render.js';
 import { chartRoutes } from './routes/chart.js';
 import { diagramRoutes } from './routes/diagram.js';
+import { linkCardRoutes } from './routes/link-card.js';
 
 export function buildApp() {
   const fastify = Fastify({
@@ -34,6 +35,7 @@ export function buildApp() {
   fastify.register(renderRoutes);
   fastify.register(chartRoutes);
   fastify.register(diagramRoutes);
+  fastify.register(linkCardRoutes);
 
   return fastify;
 }

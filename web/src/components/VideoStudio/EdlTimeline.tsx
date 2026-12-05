@@ -16,30 +16,41 @@ import { alpha } from "@mui/material/styles";
 import AddRoundedIcon from "@mui/icons-material/AddRounded";
 import ArrowBackOutlinedIcon from "@mui/icons-material/ArrowBackOutlined";
 import ArrowForwardOutlinedIcon from "@mui/icons-material/ArrowForwardOutlined";
+import ContentCutOutlinedIcon from "@mui/icons-material/ContentCutOutlined";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
 import RemoveRoundedIcon from "@mui/icons-material/RemoveRounded";
 import SaveOutlinedIcon from "@mui/icons-material/SaveOutlined";
+import TitleOutlinedIcon from "@mui/icons-material/TitleOutlined";
 import UndoOutlinedIcon from "@mui/icons-material/UndoOutlined";
 import type {
   OverlayLayout,
   OverlayTransition,
+  TextOverlayPosition,
+  TextOverlayPreset,
   VideoEdl,
   VideoEdlOverlay,
+  VideoEdlTextOverlay,
   VideoSourceClipDto,
   VideoVisualAssetDto,
 } from "../../api/videos";
 import {
+  addTextOverlayToEdl,
   buildTimelineSegments,
   extractSegmentWaveformPeaks,
   formatTimecode,
   getEditedDuration,
   getRulerTicks,
   layoutOverlayLanes,
+  layoutTextOverlayLanes,
   removeOverlayFromEdl,
   removeSegmentFromEdl,
+  removeTextOverlayFromEdl,
   reorderSegmentInEdl,
+  splitSegmentAtTimelineTime,
   updateOverlayInEdl,
+  updateSegmentInEdl,
+  updateTextOverlayInEdl,
 } from "./edlTimelineMath";
 
 export interface EdlTimelineProps {
@@ -60,12 +71,14 @@ export interface EdlTimelineProps {
 type SelectionState =
   | { kind: "segment"; id: string }
   | { kind: "overlay"; id: string }
+  | { kind: "text"; id: string }
   | null;
 
 type DragMode = "move" | "resize-start" | "resize-end";
 
-interface ActiveOverlayDrag {
-  overlayId: string;
+interface ActiveTrackDrag {
+  targetKind: "overlay" | "text";
+  targetId: string;
   mode: DragMode;
   startClientX: number;
   origStart: number;
@@ -89,6 +102,23 @@ const LAYOUT_COLORS: Record<string, string> = {
 };
 
 const CLIP_COLORS = ["#3b82f6", "#8b5cf6", "#06b6d4", "#ec4899", "#f97316", "#22c55e"];
+
+const TEXT_PRESET_LABELS: Record<TextOverlayPreset, string> = {
+  title: "Title",
+  callout: "Callout",
+  lower_third: "Lower Third",
+  badge: "Badge",
+};
+
+const TEXT_POSITION_LABELS: Record<TextOverlayPosition, string> = {
+  top: "Top Center",
+  center: "Center",
+  bottom: "Bottom Center",
+  top_left: "Top Left",
+  top_right: "Top Right",
+  bottom_left: "Bottom Left",
+  bottom_right: "Bottom Right",
+};
 
 const LAYOUT_LABELS: Record<OverlayLayout, string> = {
   fullscreen: "Fullscreen",
@@ -114,7 +144,7 @@ export const EdlTimeline: React.FC<EdlTimelineProps> = ({
 }) => {
   const viewportRef = useRef<HTMLDivElement>(null);
   const trackAreaRef = useRef<HTMLDivElement>(null);
-  const activeDragRef = useRef<ActiveOverlayDrag | null>(null);
+  const activeDragRef = useRef<ActiveTrackDrag | null>(null);
   const suppressNextOverlayClickRef = useRef(false);
 
   const [viewportWidth, setViewportWidth] = useState(720);
@@ -155,6 +185,10 @@ export const EdlTimeline: React.FC<EdlTimelineProps> = ({
     () => layoutOverlayLanes(edl?.overlays, totalDuration),
     [edl?.overlays, totalDuration]
   );
+  const textOverlayLayout = useMemo(
+    () => layoutTextOverlayLanes(edl?.textOverlays, totalDuration),
+    [edl?.textOverlays, totalDuration]
+  );
   const rulerTicks = useMemo(
     () => getRulerTicks(totalDuration, pixelsPerSecond),
     [totalDuration, pixelsPerSecond]
@@ -188,6 +222,9 @@ export const EdlTimeline: React.FC<EdlTimelineProps> = ({
     if (selection.kind === "segment") {
       return edl.segments.some((s) => s.id === selection.id) ? selection : null;
     }
+    if (selection.kind === "text") {
+      return (edl.textOverlays ?? []).some((t) => t.id === selection.id) ? selection : null;
+    }
     return edl.overlays.some((o) => o.id === selection.id) ? selection : null;
   }, [selection, edl]);
 
@@ -207,10 +244,25 @@ export const EdlTimeline: React.FC<EdlTimelineProps> = ({
     [effectiveSelection, edl]
   );
 
+  const selectedTextOverlay = useMemo<VideoEdlTextOverlay | null>(
+    () =>
+      effectiveSelection?.kind === "text"
+        ? (edl?.textOverlays ?? []).find((t) => t.id === effectiveSelection.id) ?? null
+        : null,
+    [effectiveSelection, edl]
+  );
+
   const overlayTrackHeight = Math.max(
     OVERLAY_LANE_HEIGHT + 12,
     Math.max(1, overlayLayout.laneCount) * OVERLAY_LANE_HEIGHT +
       Math.max(0, overlayLayout.laneCount - 1) * OVERLAY_LANE_GAP +
+      12
+  );
+
+  const textTrackHeight = Math.max(
+    OVERLAY_LANE_HEIGHT + 12,
+    Math.max(1, textOverlayLayout.laneCount) * OVERLAY_LANE_HEIGHT +
+      Math.max(0, textOverlayLayout.laneCount - 1) * OVERLAY_LANE_GAP +
       12
   );
 
@@ -240,36 +292,39 @@ export const EdlTimeline: React.FC<EdlTimelineProps> = ({
       const deltaSec = dx / pixelsPerSecond;
       const duration = Math.max(0.2, drag.origEnd - drag.origStart);
 
+      const applyRange = (nextStart: number, nextEnd: number) => {
+        if (drag.targetKind === "text") {
+          onChangeEdl(
+            updateTextOverlayInEdl(edl, drag.targetId, {
+              timelineStart: nextStart,
+              timelineEnd: nextEnd,
+            })
+          );
+        } else {
+          onChangeEdl(
+            updateOverlayInEdl(edl, drag.targetId, {
+              timelineStart: nextStart,
+              timelineEnd: nextEnd,
+            })
+          );
+        }
+      };
+
       if (drag.mode === "move") {
         const clampedStart = Math.max(0, Math.min(Math.max(0, totalDuration - duration), drag.origStart + deltaSec));
         const nextStart = Math.round(clampedStart * 10) / 10;
         const nextEnd = Math.round(Math.min(totalDuration, nextStart + duration) * 10) / 10;
-        onChangeEdl(
-          updateOverlayInEdl(edl, drag.overlayId, {
-            timelineStart: nextStart,
-            timelineEnd: nextEnd,
-          })
-        );
+        applyRange(nextStart, nextEnd);
       } else if (drag.mode === "resize-start") {
         const nextStart = Math.round(
           Math.max(0, Math.min(drag.origEnd - 0.2, drag.origStart + deltaSec)) * 10
         ) / 10;
-        onChangeEdl(
-          updateOverlayInEdl(edl, drag.overlayId, {
-            timelineStart: nextStart,
-            timelineEnd: drag.origEnd,
-          })
-        );
+        applyRange(nextStart, drag.origEnd);
       } else {
         const nextEnd = Math.round(
           Math.max(drag.origStart + 0.2, Math.min(totalDuration, drag.origEnd + deltaSec)) * 10
         ) / 10;
-        onChangeEdl(
-          updateOverlayInEdl(edl, drag.overlayId, {
-            timelineStart: drag.origStart,
-            timelineEnd: nextEnd,
-          })
-        );
+        applyRange(drag.origStart, nextEnd);
       }
     };
 
@@ -289,22 +344,33 @@ export const EdlTimeline: React.FC<EdlTimelineProps> = ({
     };
   }, [edl, pixelsPerSecond, totalDuration, onChangeEdl]);
 
-  const startOverlayDrag = (
+  const startTrackDrag = (
     e: React.PointerEvent<HTMLElement>,
-    overlay: VideoEdlOverlay,
+    targetKind: "overlay" | "text",
+    targetId: string,
+    origStart: number,
+    origEnd: number,
     mode: DragMode
   ) => {
     if (e.button !== 0 || saving) return;
     e.stopPropagation();
     suppressNextOverlayClickRef.current = false;
     activeDragRef.current = {
-      overlayId: overlay.id,
+      targetKind,
+      targetId,
       mode,
       startClientX: e.clientX,
-      origStart: overlay.timelineStart,
-      origEnd: overlay.timelineEnd,
+      origStart,
+      origEnd,
       moved: false,
     };
+  };
+
+  const handleAddTextOverlay = () => {
+    if (!edl || saving) return;
+    const { edl: nextEdl, added } = addTextOverlayToEdl(edl, currentTime);
+    setSelection({ kind: "text", id: added.id });
+    onChangeEdl(nextEdl);
   };
 
   const playheadX =
@@ -332,6 +398,14 @@ export const EdlTimeline: React.FC<EdlTimelineProps> = ({
               label={`${edl?.overlays.length ?? 0} overlays`}
               variant="outlined"
             />
+            <Chip
+              size="small"
+              label={`${edl?.textOverlays?.length ?? 0} text`}
+              variant="outlined"
+            />
+            {edl?.captions?.enabled && (
+              <Chip size="small" label="Captions ON" color="primary" variant="outlined" />
+            )}
             <Typography
               variant="caption"
               color="text.secondary"
@@ -342,6 +416,18 @@ export const EdlTimeline: React.FC<EdlTimelineProps> = ({
           </Stack>
 
           <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+            {edl && (
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={<TitleOutlinedIcon />}
+                disabled={saving || segmentBlocks.length === 0}
+                onClick={handleAddTextOverlay}
+                data-testid="timeline-add-text-btn"
+              >
+                Add Text
+              </Button>
+            )}
             <Stack
               direction="row"
               spacing={0.5}
@@ -466,6 +552,24 @@ export const EdlTimeline: React.FC<EdlTimelineProps> = ({
               </Box>
               <Box
                 sx={{
+                  height: textTrackHeight,
+                  px: 1.25,
+                  display: "flex",
+                  flexDirection: "column",
+                  justifyContent: "center",
+                  borderBottom: 1,
+                  borderColor: "divider",
+                }}
+              >
+                <Typography variant="caption" sx={{ fontWeight: 700, lineHeight: 1.2 }}>
+                  Text
+                </Typography>
+                <Typography variant="caption" color="text.secondary" sx={{ fontSize: 10 }}>
+                  T1 · {edl.textOverlays?.length ?? 0}
+                </Typography>
+              </Box>
+              <Box
+                sx={{
                   height: overlayTrackHeight,
                   px: 1.25,
                   display: "flex",
@@ -575,6 +679,122 @@ export const EdlTimeline: React.FC<EdlTimelineProps> = ({
                 </Box>
 
                 <Box
+                  data-testid="timeline-text-track"
+                  sx={{
+                    position: "relative",
+                    height: textTrackHeight,
+                    borderBottom: 1,
+                    borderColor: "divider",
+                  }}
+                >
+                  {textOverlayLayout.blocks.length === 0 ? (
+                    <Box
+                      sx={{
+                        height: "100%",
+                        display: "flex",
+                        alignItems: "center",
+                        px: 2,
+                      }}
+                    >
+                      <Typography variant="caption" color="text.secondary">
+                        No text overlays yet. Click &quot;Add Text&quot; to place a title, callout, or lower third.
+                      </Typography>
+                    </Box>
+                  ) : (
+                    textOverlayLayout.blocks.map((block) => {
+                      const { overlay, lane, start, end, duration } = block;
+                      const isSelected =
+                        effectiveSelection?.kind === "text" &&
+                        effectiveSelection.id === overlay.id;
+                      const accent = "#ec4899";
+                      const left = start * pixelsPerSecond;
+                      const width = Math.max(8, duration * pixelsPerSecond);
+                      const top = 6 + lane * (OVERLAY_LANE_HEIGHT + OVERLAY_LANE_GAP);
+
+                      return (
+                        <Box
+                          key={overlay.id}
+                          data-testid={`timeline-text-${overlay.id}`}
+                          title={`${overlay.text} (${formatTimecode(start)} - ${formatTimecode(end)})`}
+                          onPointerDown={(e) =>
+                            startTrackDrag(e, "text", overlay.id, overlay.timelineStart, overlay.timelineEnd, "move")
+                          }
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (suppressNextOverlayClickRef.current) {
+                              suppressNextOverlayClickRef.current = false;
+                              return;
+                            }
+                            setSelection({ kind: "text", id: overlay.id });
+                            onSeekTimeline(start);
+                          }}
+                          sx={{
+                            position: "absolute",
+                            left,
+                            top,
+                            width,
+                            height: OVERLAY_LANE_HEIGHT,
+                            borderRadius: 1.5,
+                            border: 1.5,
+                            borderColor: isSelected ? "warning.main" : accent,
+                            bgcolor: alpha(accent, isSelected ? 0.28 : 0.16),
+                            boxShadow: isSelected ? `0 0 0 2px ${alpha("#f59e0b", 0.35)}` : "none",
+                            cursor: saving ? "default" : "grab",
+                            display: "flex",
+                            alignItems: "center",
+                            overflow: "hidden",
+                            px: 0.75,
+                          }}
+                        >
+                          <Box
+                            data-testid={`timeline-text-resize-start-${overlay.id}`}
+                            onPointerDown={(e) =>
+                              startTrackDrag(e, "text", overlay.id, overlay.timelineStart, overlay.timelineEnd, "resize-start")
+                            }
+                            onClick={(e) => e.stopPropagation()}
+                            sx={{
+                              position: "absolute",
+                              left: 0,
+                              top: 0,
+                              bottom: 0,
+                              width: 6,
+                              cursor: "ew-resize",
+                              zIndex: 2,
+                            }}
+                          />
+                          <Box sx={{ minWidth: 0, flex: 1, pointerEvents: "none" }}>
+                            <Typography variant="caption" sx={{ fontWeight: 700, display: "block", lineHeight: 1.2 }} noWrap>
+                              {overlay.text}
+                            </Typography>
+                            {width >= 100 && (
+                              <Typography variant="caption" color="text.secondary" sx={{ fontSize: 10, display: "block", lineHeight: 1.1 }} noWrap>
+                                {TEXT_PRESET_LABELS[overlay.preset] ?? overlay.preset} · {duration.toFixed(1)}s
+                              </Typography>
+                            )}
+                          </Box>
+                          <Box
+                            data-testid={`timeline-text-resize-end-${overlay.id}`}
+                            onPointerDown={(e) =>
+                              startTrackDrag(e, "text", overlay.id, overlay.timelineStart, overlay.timelineEnd, "resize-end")
+                            }
+                            onClick={(e) => e.stopPropagation()}
+                            sx={{
+                              position: "absolute",
+                              right: 0,
+                              top: 0,
+                              bottom: 0,
+                              width: 6,
+                              cursor: "ew-resize",
+                              zIndex: 2,
+                            }}
+                          />
+                        </Box>
+                      );
+                    })
+                  )}
+                </Box>
+
+                <Box
                   data-testid="timeline-overlays-track"
                   sx={{
                     position: "relative",
@@ -615,7 +835,9 @@ export const EdlTimeline: React.FC<EdlTimelineProps> = ({
                           key={overlay.id}
                           data-testid={`timeline-overlay-${overlay.id}`}
                           title={tooltip}
-                          onPointerDown={(e) => startOverlayDrag(e, overlay, "move")}
+                          onPointerDown={(e) =>
+                            startTrackDrag(e, "overlay", overlay.id, overlay.timelineStart, overlay.timelineEnd, "move")
+                          }
                           onClick={(e) => {
                             e.stopPropagation();
                             if (suppressNextOverlayClickRef.current) {
@@ -649,7 +871,9 @@ export const EdlTimeline: React.FC<EdlTimelineProps> = ({
                         >
                           <Box
                             data-testid={`timeline-overlay-resize-start-${overlay.id}`}
-                            onPointerDown={(e) => startOverlayDrag(e, overlay, "resize-start")}
+                            onPointerDown={(e) =>
+                              startTrackDrag(e, "overlay", overlay.id, overlay.timelineStart, overlay.timelineEnd, "resize-start")
+                            }
                             onClick={(e) => e.stopPropagation()}
                             sx={{
                               position: "absolute",
@@ -694,7 +918,9 @@ export const EdlTimeline: React.FC<EdlTimelineProps> = ({
                           </Box>
                           <Box
                             data-testid={`timeline-overlay-resize-end-${overlay.id}`}
-                            onPointerDown={(e) => startOverlayDrag(e, overlay, "resize-end")}
+                            onPointerDown={(e) =>
+                              startTrackDrag(e, "overlay", overlay.id, overlay.timelineStart, overlay.timelineEnd, "resize-end")
+                            }
                             onClick={(e) => e.stopPropagation()}
                             sx={{
                               position: "absolute",
@@ -882,7 +1108,7 @@ export const EdlTimeline: React.FC<EdlTimelineProps> = ({
           </Box>
         )}
 
-        {edl && (selectedSegmentBlock || selectedOverlay) && (
+        {edl && (selectedSegmentBlock || selectedOverlay || selectedTextOverlay) && (
           <Box
             data-testid="timeline-inspector"
             sx={{
@@ -897,6 +1123,11 @@ export const EdlTimeline: React.FC<EdlTimelineProps> = ({
             {selectedSegmentBlock && (() => {
               const segClipId = selectedSegmentBlock.segment.clipId ?? defaultClipId;
               const segClipInfo = segClipId ? clipMetaById.get(segClipId) : undefined;
+              const canSplitAtPlayhead =
+                !saving &&
+                currentTime > selectedSegmentBlock.timelineStart + 0.1 &&
+                currentTime < selectedSegmentBlock.timelineEnd - 0.1;
+              const segClipDuration = segClipInfo?.clip.durationSeconds ?? sourceDurationSeconds;
               const handleReorder = (direction: -1 | 1) => {
                 const nextEdl = reorderSegmentInEdl(edl, selectedSegmentBlock.segment.id, direction);
                 if (nextEdl === edl) return;
@@ -905,7 +1136,10 @@ export const EdlTimeline: React.FC<EdlTimelineProps> = ({
                   selectedSegmentBlock.timelineStart,
                   segmentBlocks[targetIdx]?.timelineStart ?? selectedSegmentBlock.timelineStart
                 );
-                if (edl.overlays.some((o) => o.timelineEnd > minAffectedStart + 0.05)) {
+                if (
+                  edl.overlays.some((o) => o.timelineEnd > minAffectedStart + 0.05) ||
+                  (edl.textOverlays ?? []).some((t) => t.timelineEnd > minAffectedStart + 0.05)
+                ) {
                   setReorderWarning(true);
                 }
                 onChangeEdl(nextEdl);
@@ -935,6 +1169,30 @@ export const EdlTimeline: React.FC<EdlTimelineProps> = ({
                     </Box>
 
                     <Stack direction="row" spacing={1} flexWrap="wrap">
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        startIcon={<ContentCutOutlinedIcon />}
+                        disabled={!canSplitAtPlayhead}
+                        onClick={() => {
+                          const splitResult = splitSegmentAtTimelineTime(
+                            edl,
+                            selectedSegmentBlock.segment.id,
+                            currentTime
+                          );
+                          if (!splitResult) return;
+                          setSelection({ kind: "segment", id: splitResult.rightId });
+                          onChangeEdl(splitResult.edl);
+                        }}
+                        title={
+                          canSplitAtPlayhead
+                            ? "Split cut at current playhead position"
+                            : "Move playhead inside this cut to split"
+                        }
+                        data-testid="timeline-split-segment-btn"
+                      >
+                        Split at Playhead
+                      </Button>
                       <Button
                         size="small"
                         variant="outlined"
@@ -979,6 +1237,87 @@ export const EdlTimeline: React.FC<EdlTimelineProps> = ({
                         Remove Cut
                       </Button>
                     </Stack>
+                  </Stack>
+
+                  <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+                    <TextField
+                      size="small"
+                      type="number"
+                      label="Source Start (s)"
+                      value={selectedSegmentBlock.segment.sourceStart}
+                      disabled={saving}
+                      inputProps={{
+                        step: 0.1,
+                        min: 0,
+                        ...(segClipDuration ? { max: segClipDuration } : {}),
+                        "data-testid": "timeline-segment-start-input",
+                      }}
+                      onChange={(e) => {
+                        const val = Number.parseFloat(e.target.value);
+                        if (Number.isFinite(val)) {
+                          onChangeEdl(
+                            updateSegmentInEdl(
+                              edl,
+                              selectedSegmentBlock.segment.id,
+                              { sourceStart: val },
+                              segClipDuration
+                            )
+                          );
+                        }
+                      }}
+                      sx={{ width: 130 }}
+                    />
+                    <TextField
+                      size="small"
+                      type="number"
+                      label="Source End (s)"
+                      value={selectedSegmentBlock.segment.sourceEnd}
+                      disabled={saving}
+                      inputProps={{
+                        step: 0.1,
+                        min: 0.1,
+                        ...(segClipDuration ? { max: segClipDuration } : {}),
+                        "data-testid": "timeline-segment-end-input",
+                      }}
+                      onChange={(e) => {
+                        const val = Number.parseFloat(e.target.value);
+                        if (Number.isFinite(val)) {
+                          onChangeEdl(
+                            updateSegmentInEdl(
+                              edl,
+                              selectedSegmentBlock.segment.id,
+                              { sourceEnd: val },
+                              segClipDuration
+                            )
+                          );
+                        }
+                      }}
+                      sx={{ width: 130 }}
+                    />
+                    <TextField
+                      select
+                      size="small"
+                      label="Framing"
+                      value={selectedSegmentBlock.segment.framingMode ?? ""}
+                      disabled={saving}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        onChangeEdl(
+                          updateSegmentInEdl(
+                            edl,
+                            selectedSegmentBlock.segment.id,
+                            { framingMode: raw === "" ? null : (raw as "crop" | "blur_pad") },
+                            segClipDuration
+                          )
+                        );
+                      }}
+                      inputProps={{ "data-testid": "timeline-segment-framing-select" }}
+                      sx={{ minWidth: 150 }}
+                    >
+                      <MenuItem value="">Project Default</MenuItem>
+                      <MenuItem value="crop">Crop</MenuItem>
+                      <MenuItem value="blur_pad">Blur Pad</MenuItem>
+                    </TextField>
                   </Stack>
 
                   {reorderWarning && (
@@ -1145,6 +1484,231 @@ export const EdlTimeline: React.FC<EdlTimelineProps> = ({
                 </Stack>
               );
             })()}
+
+            {selectedTextOverlay && (
+              <Stack spacing={1.25}>
+                <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1}>
+                  <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
+                    Text Overlay: {selectedTextOverlay.id}
+                  </Typography>
+                  <Stack direction="row" spacing={1}>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      startIcon={<PlayArrowRoundedIcon />}
+                      onClick={() => onSeekTimeline(selectedTextOverlay.timelineStart)}
+                    >
+                      Jump to Start
+                    </Button>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      color="error"
+                      startIcon={<DeleteOutlineIcon />}
+                      disabled={saving}
+                      onClick={() => {
+                        const txtId = selectedTextOverlay.id;
+                        setSelection(null);
+                        onChangeEdl(removeTextOverlayFromEdl(edl, txtId));
+                      }}
+                      data-testid="timeline-remove-text-btn"
+                    >
+                      Remove Text
+                    </Button>
+                  </Stack>
+                </Stack>
+
+                <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+                  <TextField
+                    size="small"
+                    label="Text"
+                    value={selectedTextOverlay.text}
+                    disabled={saving}
+                    onChange={(e) =>
+                      onChangeEdl(
+                        updateTextOverlayInEdl(edl, selectedTextOverlay.id, {
+                          text: e.target.value,
+                        })
+                      )
+                    }
+                    inputProps={{ "data-testid": "timeline-text-content-input" }}
+                    sx={{ minWidth: 220, flex: 1 }}
+                  />
+                  <TextField
+                    size="small"
+                    label="Subtitle (optional)"
+                    value={selectedTextOverlay.subtitle ?? ""}
+                    disabled={saving}
+                    onChange={(e) =>
+                      onChangeEdl(
+                        updateTextOverlayInEdl(edl, selectedTextOverlay.id, {
+                          subtitle: e.target.value || null,
+                        })
+                      )
+                    }
+                    inputProps={{ "data-testid": "timeline-text-subtitle-input" }}
+                    sx={{ minWidth: 180 }}
+                  />
+                  <TextField
+                    select
+                    size="small"
+                    label="Preset"
+                    value={selectedTextOverlay.preset}
+                    disabled={saving}
+                    onChange={(e) =>
+                      onChangeEdl(
+                        updateTextOverlayInEdl(edl, selectedTextOverlay.id, {
+                          preset: e.target.value as TextOverlayPreset,
+                        })
+                      )
+                    }
+                    inputProps={{ "data-testid": "timeline-text-preset-select" }}
+                    sx={{ minWidth: 130 }}
+                  >
+                    {(Object.keys(TEXT_PRESET_LABELS) as TextOverlayPreset[]).map((p) => (
+                      <MenuItem key={p} value={p}>
+                        {TEXT_PRESET_LABELS[p]}
+                      </MenuItem>
+                    ))}
+                  </TextField>
+                  <TextField
+                    select
+                    size="small"
+                    label="Position"
+                    value={selectedTextOverlay.position}
+                    disabled={saving}
+                    onChange={(e) =>
+                      onChangeEdl(
+                        updateTextOverlayInEdl(edl, selectedTextOverlay.id, {
+                          position: e.target.value as TextOverlayPosition,
+                        })
+                      )
+                    }
+                    inputProps={{ "data-testid": "timeline-text-position-select" }}
+                    sx={{ minWidth: 140 }}
+                  >
+                    {(Object.keys(TEXT_POSITION_LABELS) as TextOverlayPosition[]).map((p) => (
+                      <MenuItem key={p} value={p}>
+                        {TEXT_POSITION_LABELS[p]}
+                      </MenuItem>
+                    ))}
+                  </TextField>
+                </Stack>
+
+                <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+                  <TextField
+                    size="small"
+                    type="number"
+                    label="Start (s)"
+                    value={selectedTextOverlay.timelineStart}
+                    disabled={saving}
+                    inputProps={{ step: 0.1, min: 0, max: totalDuration }}
+                    onChange={(e) => {
+                      const val = Number.parseFloat(e.target.value);
+                      if (Number.isFinite(val)) {
+                        onChangeEdl(updateTextOverlayInEdl(edl, selectedTextOverlay.id, { timelineStart: val }));
+                      }
+                    }}
+                    sx={{ width: 92 }}
+                  />
+                  <TextField
+                    size="small"
+                    type="number"
+                    label="End (s)"
+                    value={selectedTextOverlay.timelineEnd}
+                    disabled={saving}
+                    inputProps={{ step: 0.1, min: 0.2, max: totalDuration }}
+                    onChange={(e) => {
+                      const val = Number.parseFloat(e.target.value);
+                      if (Number.isFinite(val)) {
+                        onChangeEdl(updateTextOverlayInEdl(edl, selectedTextOverlay.id, { timelineEnd: val }));
+                      }
+                    }}
+                    sx={{ width: 92 }}
+                  />
+                  <TextField
+                    size="small"
+                    type="number"
+                    label="Scale"
+                    value={selectedTextOverlay.fontScale}
+                    disabled={saving}
+                    inputProps={{ step: 0.1, min: 0.6, max: 2.0 }}
+                    onChange={(e) => {
+                      const val = Number.parseFloat(e.target.value);
+                      if (Number.isFinite(val)) {
+                        onChangeEdl(updateTextOverlayInEdl(edl, selectedTextOverlay.id, { fontScale: Math.max(0.6, Math.min(2.0, val)) }));
+                      }
+                    }}
+                    sx={{ width: 84 }}
+                  />
+                  <TextField
+                    size="small"
+                    type="color"
+                    label="Text"
+                    value={selectedTextOverlay.color}
+                    disabled={saving}
+                    onChange={(e) =>
+                      onChangeEdl(updateTextOverlayInEdl(edl, selectedTextOverlay.id, { color: e.target.value }))
+                    }
+                    sx={{ width: 76 }}
+                  />
+                  <TextField
+                    size="small"
+                    type="color"
+                    label="Bg"
+                    value={
+                      selectedTextOverlay.backgroundColor &&
+                      selectedTextOverlay.backgroundColor !== "transparent"
+                        ? selectedTextOverlay.backgroundColor
+                        : "#09090B"
+                    }
+                    disabled={saving}
+                    onChange={(e) =>
+                      onChangeEdl(updateTextOverlayInEdl(edl, selectedTextOverlay.id, { backgroundColor: e.target.value }))
+                    }
+                    sx={{ width: 76 }}
+                  />
+                  <TextField
+                    size="small"
+                    type="number"
+                    label="Bg Opacity"
+                    value={selectedTextOverlay.backgroundOpacity}
+                    disabled={saving}
+                    inputProps={{ step: 0.1, min: 0, max: 1 }}
+                    onChange={(e) => {
+                      const val = Number.parseFloat(e.target.value);
+                      if (Number.isFinite(val)) {
+                        onChangeEdl(
+                          updateTextOverlayInEdl(edl, selectedTextOverlay.id, {
+                            backgroundOpacity: Math.max(0, Math.min(1, val)),
+                          })
+                        );
+                      }
+                    }}
+                    sx={{ width: 100 }}
+                  />
+                  <ToggleButtonGroup
+                    size="small"
+                    exclusive
+                    value={selectedTextOverlay.transition}
+                    disabled={saving}
+                    onChange={(_, val: OverlayTransition | null) => {
+                      if (!val) return;
+                      onChangeEdl(
+                        updateTextOverlayInEdl(edl, selectedTextOverlay.id, {
+                          transition: val,
+                          transitionDurationMs:
+                            val === "fade" ? Math.max(200, selectedTextOverlay.transitionDurationMs || 250) : 0,
+                        })
+                      );
+                    }}
+                  >
+                    <ToggleButton value="fade">Fade</ToggleButton>
+                    <ToggleButton value="none">Cut</ToggleButton>
+                  </ToggleButtonGroup>
+                </Stack>
+              </Stack>
+            )}
           </Box>
         )}
       </CardContent>

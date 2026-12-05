@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using SocialWorker.VisualClients.Charts.Models;
 using SocialWorker.VisualClients.Diagrams.Models;
+using SocialWorker.VisualClients.LinkPreviews.Models;
 
 namespace SocialWorker.VisualClients.ImageEngine;
 
@@ -34,6 +35,10 @@ public interface IImageEngineClient
 
     Task<byte[]> RenderDiagramAsync(
         DiagramRenderRequest request,
+        CancellationToken ct = default);
+
+    Task<byte[]> RenderLinkCardAsync(
+        LinkCardRenderRequest request,
         CancellationToken ct = default);
 
     Task<bool> HealthCheckAsync(CancellationToken ct = default);

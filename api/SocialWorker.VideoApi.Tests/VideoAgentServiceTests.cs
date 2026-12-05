@@ -515,7 +515,16 @@ public class VideoAgentServiceTests
         public Task<VisualAssetOperationResult> ImportImageFromUrlAsync(Guid userId, Guid projectId, ImportVideoImageRequest request, CancellationToken ct = default)
             => throw new NotImplementedException();
 
+        public Task<VisualAssetOperationResult> UploadImageAsync(Guid userId, Guid projectId, UploadVideoImageCommand command, CancellationToken ct = default)
+            => throw new NotImplementedException();
+
         public Task<VisualAssetOperationResult> RenderCodeBlockAsync(Guid userId, Guid projectId, RenderVideoCodeBlockRequest request, CancellationToken ct = default)
+            => throw new NotImplementedException();
+
+        public Task<VideoOperationResult<LinkMetadataPreviewDto>> PreviewLinkMetadataAsync(string url, CancellationToken ct = default)
+            => throw new NotImplementedException();
+
+        public Task<VisualAssetOperationResult> RenderLinkCardAsync(Guid userId, Guid projectId, RenderVideoLinkCardRequest request, CancellationToken ct = default)
             => throw new NotImplementedException();
 
         public Task<VideoOperationResult<VideoAssetInspectionResult>> InspectAssetAsync(Guid userId, Guid projectId, Guid id, int maxDimension = 512, CancellationToken ct = default)

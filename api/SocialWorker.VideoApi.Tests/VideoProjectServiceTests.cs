@@ -307,4 +307,160 @@ public class VideoProjectServiceTests
         Assert.False(File.Exists(fullRaw2));
         Assert.Null(await testDb.Db.VideoSourceClips.FindAsync(clip2.Id));
     }
+
+    [Fact]
+    public async Task BuildSubtitlesSrtAsync_AndGetDetailSignedSubtitlesUrl_UseActiveEdlAndOverrides()
+    {
+        await using var testDb = await SqliteTestDb.CreateAsync();
+        using var workspace = new TempVideoWorkspace();
+        var queue = new FakeBackgroundTaskQueue();
+        var options = Options.Create(new VideoStudioOptions
+        {
+            VideosRootPath = workspace.VideosRoot,
+            TranscriptsRootPath = workspace.TranscriptsRoot
+        });
+
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Auth:JwtSecret"] = "test-secret-key-for-signed-urls-32-chars"
+            })
+            .Build();
+        var signedUrls = new SignedMediaUrlService(config, options);
+        var service = new VideoProjectService(
+            testDb.Db,
+            new VideoEdlValidator(),
+            new VideoBaselineEdlBuilder(options),
+            new VideoPackageBuilder(options, NullLogger<VideoPackageBuilder>.Instance),
+            signedUrls,
+            queue,
+            options,
+            NullLogger<VideoProjectService>.Instance,
+            new VideoCaptionBuilder());
+
+        var userId = Guid.NewGuid();
+        var project = VideoProject.Create(userId, "Captions Export Demo");
+        var clip1 = VideoSourceClip.Create(project.Id, 1, "Clip 1");
+        var t1Rel = $"projects/{project.Id:D}/clips/{clip1.Id:D}/transcript.json";
+        var fullT1 = Path.Combine(workspace.TranscriptsRoot, "projects", project.Id.ToString("D"), "clips", clip1.Id.ToString("D"), "transcript.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(fullT1)!);
+        await File.WriteAllTextAsync(fullT1, System.Text.Json.JsonSerializer.Serialize(new TranscriptDocumentDto(
+            t1Rel,
+            "en",
+            5.0,
+            "Export clean SRT",
+            [
+                new TranscriptSegmentDto(
+                    0,
+                    0.1,
+                    2.5,
+                    "Export clean SRT",
+                    [
+                        new TranscriptWordDto("Export", 0.1, 0.7, 0.99),
+                        new TranscriptWordDto("clean", 0.8, 1.3, 0.99),
+                        new TranscriptWordDto("SRT", 1.4, 2.2, 0.99)
+                    ])
+            ])));
+
+        clip1.MarkRawUploaded($"projects/{project.Id:D}/clips/{clip1.Id:D}/raw.mp4");
+        clip1.ApplyAnalysisResults(5.0, 1920, 1080, 30.0, "a1.wav", "p1.mp4", "[]", "[]");
+        clip1.MarkReady(t1Rel);
+
+        var edl = new VideoEdl
+        {
+            Segments = [new VideoEdlSegment { Id = "seg_01", ClipId = clip1.Id, SourceStart = 0.0, SourceEnd = 4.0 }],
+            Captions = new VideoEdlCaptionSettings
+            {
+                Enabled = true,
+                CueOverrides = [new VideoEdlCaptionCueOverride { Index = 0, Text = "Export crisp SRT!" }]
+            }
+        };
+        project.MarkRawUploaded(clip1.RawVideoPath!);
+        project.ApplyAnalysisResults(5.0, 1920, 1080, 30.0, "a1.wav", "p1.mp4", "[]", "[]");
+        project.ApplyTranscriptAndInitialEdl(t1Rel, "en", System.Text.Json.JsonSerializer.Serialize(edl), 1);
+
+        testDb.Db.VideoProjects.Add(project);
+        testDb.Db.VideoSourceClips.Add(clip1);
+        await testDb.Db.SaveChangesAsync();
+
+        var detail = await service.GetDetailAsync(userId, project.Id);
+        Assert.True(detail.IsSuccess);
+        Assert.Contains("/subtitles.srt?expires=", detail.Value!.SignedSubtitlesUrl);
+
+        var srtResult = await service.BuildSubtitlesSrtAsync(project.Id);
+        Assert.NotNull(srtResult);
+        Assert.Equal("Captions Export Demo.srt", srtResult!.Value.FileName);
+        Assert.Contains("00:00:00,100 --> 00:00:02,200", srtResult.Value.Content);
+        Assert.Contains("Export crisp SRT!", srtResult.Value.Content);
+    }
+
+    [Fact]
+    public async Task RetryClipIngestAsync_RequeuesFailedClipWithRawFileAndRejectsReadyOrMissing()
+    {
+        await using var testDb = await SqliteTestDb.CreateAsync();
+        using var workspace = new TempVideoWorkspace();
+        var queue = new FakeBackgroundTaskQueue();
+        var options = Options.Create(new VideoStudioOptions
+        {
+            VideosRootPath = workspace.VideosRoot,
+            TranscriptsRootPath = workspace.TranscriptsRoot
+        });
+
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Auth:JwtSecret"] = "test-secret-key-for-signed-urls-32-chars"
+            })
+            .Build();
+        var signedUrls = new SignedMediaUrlService(config, options);
+        var service = new VideoProjectService(
+            testDb.Db,
+            new VideoEdlValidator(),
+            new VideoBaselineEdlBuilder(options),
+            new VideoPackageBuilder(options, NullLogger<VideoPackageBuilder>.Instance),
+            signedUrls,
+            queue,
+            options,
+            NullLogger<VideoProjectService>.Instance);
+
+        var userId = Guid.NewGuid();
+        var project = VideoProject.Create(userId, "Retry Clip Test");
+        var failedClip = VideoSourceClip.Create(project.Id, 1, "Failed Take");
+        var readyClip = VideoSourceClip.Create(project.Id, 2, "Ready Take");
+        var missingRawClip = VideoSourceClip.Create(project.Id, 3, "Missing Raw");
+
+        var rawRel = $"projects/{project.Id:D}/clips/{failedClip.Id:D}/raw.mp4";
+        var fullRaw = Path.Combine(workspace.VideosRoot, "projects", project.Id.ToString("D"), "clips", failedClip.Id.ToString("D"), "raw.mp4");
+        Directory.CreateDirectory(Path.GetDirectoryName(fullRaw)!);
+        await File.WriteAllBytesAsync(fullRaw, [0, 1, 2, 3]);
+
+        failedClip.MarkRawUploaded(rawRel);
+        failedClip.MarkFailed("Transcriber connection refused");
+        project.MarkFailed("Transcriber connection refused");
+
+        readyClip.MarkRawUploaded($"projects/{project.Id:D}/clips/{readyClip.Id:D}/raw.mp4");
+        readyClip.MarkReady($"projects/{project.Id:D}/clips/{readyClip.Id:D}/transcript.json");
+
+        missingRawClip.MarkRawUploaded($"projects/{project.Id:D}/clips/{missingRawClip.Id:D}/gone.mp4");
+        missingRawClip.MarkFailed("Ingest failed");
+
+        testDb.Db.VideoProjects.Add(project);
+        testDb.Db.VideoSourceClips.AddRange(failedClip, readyClip, missingRawClip);
+        await testDb.Db.SaveChangesAsync();
+
+        var readyRejected = await service.RetryClipIngestAsync(userId, project.Id, readyClip.Id);
+        Assert.False(readyRejected.IsSuccess);
+        Assert.Contains("Only failed clips", readyRejected.Error);
+
+        var missingRejected = await service.RetryClipIngestAsync(userId, project.Id, missingRawClip.Id);
+        Assert.False(missingRejected.IsSuccess);
+        Assert.Contains("no longer available", missingRejected.Error);
+
+        var retried = await service.RetryClipIngestAsync(userId, project.Id, failedClip.Id);
+        Assert.True(retried.IsSuccess);
+        Assert.Equal(VideoSourceClipStatus.Ingesting, retried.Value!.Status);
+        Assert.Equal(VideoProjectStatus.Ingesting, project.Status);
+        Assert.Single(queue.Enqueued);
+        Assert.Equal(VideoIngestTaskHandler.TaskTypeName, queue.Enqueued[0].TaskType);
+    }
 }

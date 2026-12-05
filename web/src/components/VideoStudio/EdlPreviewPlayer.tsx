@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
 import IconButton from "@mui/material/IconButton";
 import Slider from "@mui/material/Slider";
@@ -9,13 +10,23 @@ import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
 import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
 import PauseRoundedIcon from "@mui/icons-material/PauseRounded";
+import VolumeOffOutlinedIcon from "@mui/icons-material/VolumeOffOutlined";
+import VolumeUpOutlinedIcon from "@mui/icons-material/VolumeUpOutlined";
 import type {
+  TextOverlayPosition,
+  TextOverlayPreset,
+  TranscriptDocumentDto,
   VideoAspectRatio,
   VideoEdl,
   VideoFramingMode,
   VideoSourceClipDto,
   VideoVisualAssetDto,
 } from "../../api/videos";
+import {
+  buildCaptionCues,
+  getActiveCaptionCue,
+  getActiveTextOverlays,
+} from "./captionTimelineMath";
 import {
   buildTimelineSegments,
   formatTimecode,
@@ -26,11 +37,67 @@ import {
 } from "./edlTimelineMath";
 import { getCanvasContainerSx, getOverlayRenderSpec, type OverlayAspectRatio } from "./overlayLayout";
 
+function hexToRgba(hex: string | null | undefined, opacity: number): string | undefined {
+  if (!hex || hex.toLowerCase() === "transparent" || opacity <= 0.01) {
+    return undefined;
+  }
+  const clean = hex.trim();
+  if (!/^#[0-9a-fA-F]{6}$/.test(clean)) {
+    return `rgba(9, 9, 11, ${opacity})`;
+  }
+  const r = Number.parseInt(clean.slice(1, 3), 16);
+  const g = Number.parseInt(clean.slice(3, 5), 16);
+  const b = Number.parseInt(clean.slice(5, 7), 16);
+  return `rgba(${r}, ${g}, ${b}, ${opacity})`;
+}
+
+function getTextOverlayPositionSx(position: TextOverlayPosition): React.CSSProperties {
+  const base: React.CSSProperties = {
+    position: "absolute",
+    zIndex: 8,
+    pointerEvents: "none",
+    maxWidth: "88%",
+  };
+
+  switch (position) {
+    case "top_left":
+      return { ...base, top: "6%", left: "5%", textAlign: "left" };
+    case "top_right":
+      return { ...base, top: "6%", right: "5%", textAlign: "right" };
+    case "bottom_left":
+      return { ...base, bottom: "12%", left: "5%", textAlign: "left" };
+    case "bottom_right":
+      return { ...base, bottom: "12%", right: "5%", textAlign: "right" };
+    case "bottom":
+      return { ...base, bottom: "12%", left: "50%", transform: "translateX(-50%)", textAlign: "center" };
+    case "center":
+      return { ...base, top: "50%", left: "50%", transform: "translate(-50%, -50%)", textAlign: "center" };
+    case "top":
+    default:
+      return { ...base, top: "6%", left: "50%", transform: "translateX(-50%)", textAlign: "center" };
+  }
+}
+
+function getPresetBaseFontSize(preset: TextOverlayPreset): string {
+  switch (preset) {
+    case "title":
+      return "1.45rem";
+    case "badge":
+      return "0.82rem";
+    case "lower_third":
+      return "0.95rem";
+    case "callout":
+    default:
+      return "1.05rem";
+  }
+}
+
 export interface EdlPreviewPlayerProps {
   signedProxyUrl?: string | null;
   signedOutputUrl?: string | null;
   edl?: VideoEdl | null;
   sourceClips?: VideoSourceClipDto[] | null;
+  transcript?: TranscriptDocumentDto | null;
   projectAspectRatio?: VideoAspectRatio;
   projectFramingMode?: VideoFramingMode;
   visualAssets: VideoVisualAssetDto[];
@@ -40,11 +107,14 @@ export interface EdlPreviewPlayerProps {
   onTimelineTimeChange?: (timelineTimeSeconds: number) => void;
 }
 
+const PLAYBACK_SPEEDS = [1, 1.25, 1.5, 2] as const;
+
 export const EdlPreviewPlayer: React.FC<EdlPreviewPlayerProps> = ({
   signedProxyUrl,
   signedOutputUrl,
   edl,
   sourceClips,
+  transcript,
   projectAspectRatio,
   projectFramingMode,
   visualAssets,
@@ -64,6 +134,11 @@ export const EdlPreviewPlayer: React.FC<EdlPreviewPlayerProps> = ({
   const [timelineTime, setTimelineTime] = useState(0);
   const [outputDuration, setOutputDuration] = useState(0);
   const [activeSegIndex, setActiveSegIndex] = useState(0);
+  const [playbackRate, setPlaybackRate] = useState<(typeof PLAYBACK_SPEEDS)[number]>(1);
+  const [muted, setMuted] = useState(false);
+
+  const togglePlayRef = useRef<() => void>(() => {});
+  const seekRelativeRef = useRef<(deltaSeconds: number) => void>(() => {});
 
   useEffect(() => {
     if (!signedOutputUrl && mode === "output") {
@@ -75,6 +150,17 @@ export const EdlPreviewPlayer: React.FC<EdlPreviewPlayerProps> = ({
   const totalDuration = mode === "output" ? outputDuration || edlDuration : edlDuration;
   const timelineBlocks = useMemo(() => buildTimelineSegments(edl), [edl]);
   const defaultClipId = sourceClips?.[0]?.id ?? null;
+
+  useEffect(() => {
+    if (outputVideoRef.current) {
+      outputVideoRef.current.playbackRate = playbackRate;
+      outputVideoRef.current.muted = muted;
+    }
+    clipVideoRefs.current.forEach((el) => {
+      el.playbackRate = playbackRate;
+      el.muted = muted;
+    });
+  }, [playbackRate, muted, mode, timelineBlocks.length]);
 
   const proxyEntries = useMemo(() => {
     const entries: { key: string; url: string }[] = [];
@@ -130,6 +216,21 @@ export const EdlPreviewPlayer: React.FC<EdlPreviewPlayerProps> = ({
     if (mode !== "edl") return [];
     return getActiveOverlays(edl, timelineTime);
   }, [mode, edl, timelineTime]);
+
+  const activeTextOverlays = useMemo(() => {
+    if (mode !== "edl") return [];
+    return getActiveTextOverlays(edl, timelineTime);
+  }, [mode, edl, timelineTime]);
+
+  const captionCues = useMemo(
+    () => buildCaptionCues(edl, sourceClips, transcript),
+    [edl, sourceClips, transcript]
+  );
+
+  const activeCaption = useMemo(() => {
+    if (mode !== "edl" || !edl?.captions?.enabled) return null;
+    return getActiveCaptionCue(captionCues, timelineTime);
+  }, [mode, edl?.captions?.enabled, captionCues, timelineTime]);
 
   useEffect(() => {
     if (!seekSourceSeconds || mode !== "edl" || !edl) return;
@@ -252,6 +353,8 @@ export const EdlPreviewPlayer: React.FC<EdlPreviewPlayerProps> = ({
             v.pause();
             const nextEl = clipVideoRefs.current.get(nextKey);
             if (nextEl) {
+              nextEl.playbackRate = playbackRate;
+              nextEl.muted = muted;
               nextEl.currentTime = nextSeg.sourceStart;
               void nextEl.play().catch(() => undefined);
             }
@@ -329,13 +432,15 @@ export const EdlPreviewPlayer: React.FC<EdlPreviewPlayerProps> = ({
 
     const activeEl = getVideoElementForSegment(targetIdx);
     if (!activeEl) return;
+    activeEl.playbackRate = playbackRate;
+    activeEl.muted = muted;
     pauseOtherClips(resolveVideoKeyForSegment(targetIdx));
     await activeEl.play().catch(() => undefined);
     setPlaying(true);
   };
 
-  const handleScrub = (_: Event, value: number | number[]) => {
-    const targetSec = Array.isArray(value) ? value[0] : value;
+  const seekToTime = (rawTargetSec: number) => {
+    const targetSec = Math.max(0, Math.min(rawTargetSec, Math.max(0, totalDuration)));
     lastReportedTimeRef.current = targetSec;
     setTimelineTime(targetSec);
 
@@ -365,8 +470,54 @@ export const EdlPreviewPlayer: React.FC<EdlPreviewPlayerProps> = ({
     }
   };
 
+  const handleScrub = (_: Event, value: number | number[]) => {
+    const targetSec = Array.isArray(value) ? value[0] : value;
+    seekToTime(targetSec);
+  };
+
   const hasEdlVideo = proxyEntries.length > 0;
   const hasAnyVideo = mode === "output" ? Boolean(signedOutputUrl) : hasEdlVideo;
+
+  togglePlayRef.current = () => {
+    if (!hasAnyVideo) return;
+    void handleTogglePlay();
+  };
+  seekRelativeRef.current = (deltaSeconds: number) => {
+    if (!hasAnyVideo || totalDuration <= 0) return;
+    seekToTime(timelineTime + deltaSeconds);
+  };
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const activeEl = document.activeElement as HTMLElement | null;
+      const checkEl = target ?? activeEl;
+      if (checkEl) {
+        const tag = checkEl.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || checkEl.isContentEditable) {
+          return;
+        }
+        if (checkEl.closest?.('[role="dialog"]')) {
+          return;
+        }
+      }
+
+      if (e.code === "Space" || e.key === " ") {
+        e.preventDefault();
+        togglePlayRef.current();
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        seekRelativeRef.current(e.shiftKey ? -5 : -1);
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        seekRelativeRef.current(e.shiftKey ? 5 : 1);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
   const activeClipKey = resolveVideoKeyForSegment(activeSegIndex);
   const isPortrait = edl ? edl.aspectRatio === "9:16" : projectAspectRatio === "Portrait9x16";
   const aspectRatio: OverlayAspectRatio = isPortrait ? "9:16" : "16:9";
@@ -499,6 +650,102 @@ export const EdlPreviewPlayer: React.FC<EdlPreviewPlayerProps> = ({
               />
             );
           })}
+
+          {activeTextOverlays.map(({ overlay, opacity }) => {
+            const bgColor = hexToRgba(overlay.backgroundColor, overlay.backgroundOpacity);
+            return (
+              <div
+                key={overlay.id}
+                data-testid={`preview-text-overlay-${overlay.id}`}
+                style={{
+                  ...getTextOverlayPositionSx(overlay.position),
+                  opacity,
+                  color: overlay.color,
+                  backgroundColor: bgColor,
+                  padding: bgColor ? "6px 12px" : "2px 4px",
+                  borderRadius: 8,
+                  fontWeight: 700,
+                  fontSize: `calc(${getPresetBaseFontSize(overlay.preset)} * ${overlay.fontScale})`,
+                  lineHeight: 1.2,
+                  textShadow: bgColor ? "none" : "0 2px 8px rgba(0, 0, 0, 0.9)",
+                }}
+              >
+                <div>{overlay.text}</div>
+                {overlay.subtitle && (
+                  <div style={{ fontSize: "0.66em", fontWeight: 500, opacity: 0.92, marginTop: 2 }}>
+                    {overlay.subtitle}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+
+          {activeCaption && (() => {
+            const cap = edl?.captions;
+            if (!cap) return null;
+            const posStyle: React.CSSProperties =
+              cap.position === "top"
+                ? { top: "7%" }
+                : cap.position === "center"
+                  ? { top: "50%", transform: "translate(-50%, -50%)" }
+                  : { bottom: aspectRatio === "9:16" ? "13%" : "8%" };
+            const isCleanBar = cap.style === "clean_bar";
+            const words = activeCaption.cue.words;
+
+            return (
+              <div
+                data-testid="preview-caption"
+                style={{
+                  position: "absolute",
+                  left: "50%",
+                  transform: posStyle.transform ?? "translateX(-50%)",
+                  ...posStyle,
+                  zIndex: 9,
+                  pointerEvents: "none",
+                  width: "86%",
+                  textAlign: "center",
+                  fontWeight: 800,
+                  fontSize: `calc(${aspectRatio === "9:16" ? "1.1rem" : "1.15rem"} * ${cap.fontScale})`,
+                  lineHeight: 1.25,
+                }}
+              >
+                <span
+                  style={{
+                    display: "inline-block",
+                    padding: isCleanBar ? "4px 10px" : "0px",
+                    borderRadius: isCleanBar ? 8 : 0,
+                    backgroundColor: isCleanBar ? "rgba(9, 9, 11, 0.78)" : "transparent",
+                    textShadow: isCleanBar
+                      ? "none"
+                      : "0 2px 6px rgba(0,0,0,0.95), -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000",
+                    color: cap.primaryColor,
+                  }}
+                >
+                  {words.length > 0 && cap.style === "word_highlight"
+                    ? words.map((w, idx) => {
+                        const displayWord = cap.uppercase ? w.word.toUpperCase() : w.word;
+                        const isActive = idx === activeCaption.activeWordIndex;
+                        return (
+                          <span
+                            key={`${w.word}-${idx}`}
+                            style={{
+                              color: isActive ? cap.highlightColor : cap.primaryColor,
+                              display: "inline-block",
+                              transform: isActive ? "scale(1.06)" : "none",
+                              marginRight: idx < words.length - 1 ? "0.28em" : 0,
+                            }}
+                          >
+                            {displayWord}
+                          </span>
+                        );
+                      })
+                    : cap.uppercase
+                      ? activeCaption.cue.text.toUpperCase()
+                      : activeCaption.cue.text}
+                </span>
+              </div>
+            );
+          })()}
         </Box>
       </Box>
 
@@ -528,6 +775,30 @@ export const EdlPreviewPlayer: React.FC<EdlPreviewPlayerProps> = ({
           <Typography variant="caption" sx={{ fontFamily: "monospace", whiteSpace: "nowrap" }}>
             {formatTimecode(timelineTime)} / {formatTimecode(totalDuration)}
           </Typography>
+
+          <Button
+            size="small"
+            variant="outlined"
+            disabled={!hasAnyVideo}
+            onClick={() => {
+              const idx = PLAYBACK_SPEEDS.indexOf(playbackRate);
+              setPlaybackRate(PLAYBACK_SPEEDS[(idx + 1) % PLAYBACK_SPEEDS.length]);
+            }}
+            data-testid="preview-speed-btn"
+            sx={{ minWidth: 48, px: 1, fontFamily: "monospace" }}
+          >
+            {playbackRate}x
+          </Button>
+
+          <IconButton
+            size="small"
+            onClick={() => setMuted((prev) => !prev)}
+            disabled={!hasAnyVideo}
+            aria-label={muted ? "Unmute" : "Mute"}
+            data-testid="preview-mute-btn"
+          >
+            {muted ? <VolumeOffOutlinedIcon fontSize="small" /> : <VolumeUpOutlinedIcon fontSize="small" />}
+          </IconButton>
         </Stack>
 
         <Stack
@@ -547,7 +818,7 @@ export const EdlPreviewPlayer: React.FC<EdlPreviewPlayerProps> = ({
             {edl && (
               <Chip
                 size="small"
-                label={`${edl.segments.length} cuts · ${edl.overlays.length} overlays`}
+                label={`${edl.segments.length} cuts · ${edl.overlays.length} overlays${(edl.textOverlays?.length ?? 0) > 0 ? ` · ${edl.textOverlays!.length} text` : ""}${edl.captions?.enabled ? " · Captions ON" : ""}`}
                 variant="outlined"
               />
             )}

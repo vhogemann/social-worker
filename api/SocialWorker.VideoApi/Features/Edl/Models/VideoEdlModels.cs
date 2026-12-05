@@ -27,6 +27,12 @@ public sealed record VideoEdl
 
     [JsonPropertyName("overlays")]
     public List<VideoEdlOverlay> Overlays { get; init; } = [];
+
+    [JsonPropertyName("textOverlays")]
+    public List<VideoEdlTextOverlay> TextOverlays { get; init; } = [];
+
+    [JsonPropertyName("captions")]
+    public VideoEdlCaptionSettings Captions { get; init; } = new();
 }
 
 public sealed record VideoEdlAudioSettings
@@ -106,6 +112,104 @@ public sealed record VideoEdlOverlay
     [JsonPropertyName("transitionDurationMs")]
     public int TransitionDurationMs { get; init; } = 300;
 }
+
+public sealed record VideoEdlTextOverlay
+{
+    [JsonPropertyName("id")]
+    public string Id { get; init; } = string.Empty;
+
+    [JsonPropertyName("text")]
+    public string Text { get; init; } = string.Empty;
+
+    [JsonPropertyName("subtitle")]
+    public string? Subtitle { get; init; }
+
+    [JsonPropertyName("timelineStart")]
+    public double TimelineStart { get; init; }
+
+    [JsonPropertyName("timelineEnd")]
+    public double TimelineEnd { get; init; }
+
+    [JsonPropertyName("preset")]
+    public string Preset { get; init; } = "callout";
+
+    [JsonPropertyName("position")]
+    public string Position { get; init; } = "top";
+
+    [JsonPropertyName("fontScale")]
+    public double FontScale { get; init; } = 1.0;
+
+    [JsonPropertyName("color")]
+    public string Color { get; init; } = "#FFFFFF";
+
+    [JsonPropertyName("backgroundColor")]
+    public string? BackgroundColor { get; init; } = "#09090B";
+
+    [JsonPropertyName("backgroundOpacity")]
+    public double BackgroundOpacity { get; init; } = 0.78;
+
+    [JsonPropertyName("transition")]
+    public string Transition { get; init; } = "fade";
+
+    [JsonPropertyName("transitionDurationMs")]
+    public int TransitionDurationMs { get; init; } = 250;
+}
+
+public sealed record VideoEdlCaptionCueOverride
+{
+    [JsonPropertyName("index")]
+    public int Index { get; init; }
+
+    [JsonPropertyName("text")]
+    public string? Text { get; init; }
+
+    [JsonPropertyName("hidden")]
+    public bool Hidden { get; init; }
+}
+
+public sealed record VideoEdlCaptionSettings
+{
+    [JsonPropertyName("enabled")]
+    public bool Enabled { get; init; }
+
+    [JsonPropertyName("style")]
+    public string Style { get; init; } = "word_highlight";
+
+    [JsonPropertyName("position")]
+    public string Position { get; init; } = "bottom";
+
+    [JsonPropertyName("maxWordsPerCue")]
+    public int MaxWordsPerCue { get; init; } = 4;
+
+    [JsonPropertyName("fontScale")]
+    public double FontScale { get; init; } = 1.0;
+
+    [JsonPropertyName("uppercase")]
+    public bool Uppercase { get; init; }
+
+    [JsonPropertyName("primaryColor")]
+    public string PrimaryColor { get; init; } = "#FFFFFF";
+
+    [JsonPropertyName("highlightColor")]
+    public string HighlightColor { get; init; } = "#FACC15";
+
+    [JsonPropertyName("cueOverrides")]
+    public List<VideoEdlCaptionCueOverride> CueOverrides { get; init; } = [];
+}
+
+public sealed record VideoCaptionWordDto(
+    [property: JsonPropertyName("word")] string Word,
+    [property: JsonPropertyName("start")] double Start,
+    [property: JsonPropertyName("end")] double End);
+
+public sealed record VideoCaptionCueDto(
+    [property: JsonPropertyName("index")] int Index,
+    [property: JsonPropertyName("start")] double Start,
+    [property: JsonPropertyName("end")] double End,
+    [property: JsonPropertyName("text")] string Text,
+    [property: JsonPropertyName("words")] List<VideoCaptionWordDto> Words,
+    [property: JsonPropertyName("isOverridden")] bool IsOverridden = false,
+    [property: JsonPropertyName("isHidden")] bool IsHidden = false);
 
 public sealed record SilenceIntervalDto(
     [property: JsonPropertyName("start")] double Start,

@@ -57,11 +57,44 @@ public sealed record ImportVideoImageRequest(
     string? AspectRatio = null,
     string FitMode = "blur_padding");
 
+public sealed record UploadVideoImageCommand(
+    Stream Content,
+    string FileName,
+    string ContentType,
+    long Length,
+    string? Title = null);
+
 public sealed record RenderVideoCodeBlockRequest(
     string Code,
     string? Language = null,
     string? Title = null,
     string Theme = "Dark");
+
+public sealed record PreviewLinkMetadataRequest(string Url);
+
+public sealed record LinkMetadataPreviewDto(
+    string Url,
+    string Domain,
+    string? SiteName,
+    string? Title,
+    string? Description,
+    string? ImageUrl,
+    string? PublishedDate,
+    bool FetchSucceeded,
+    string? Warning);
+
+public sealed record RenderVideoLinkCardRequest(
+    string Url,
+    string? Headline = null,
+    string? Excerpt = null,
+    string? HighlightQuote = null,
+    string? SiteName = null,
+    string? PublishedDate = null,
+    string? Badge = null,
+    string? ImageUrl = null,
+    string Layout = "large",
+    string Theme = "dark",
+    string? Title = null);
 
 public sealed record VideoAssetInspectionResult(
     Guid AssetId,

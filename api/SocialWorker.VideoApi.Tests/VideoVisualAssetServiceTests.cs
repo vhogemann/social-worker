@@ -16,6 +16,8 @@ using SocialWorker.VisualClients.Charts.Models;
 using SocialWorker.VisualClients.CodeImages;
 using SocialWorker.VisualClients.Diagrams.Models;
 using SocialWorker.VisualClients.ImageEngine;
+using SocialWorker.VisualClients.LinkPreviews.Models;
+using SocialWorker.VisualClients.LinkPreviews.Services;
 using SocialWorker.VisualClients.OpenRouter;
 
 namespace SocialWorker.VideoApi.Tests;
@@ -521,6 +523,193 @@ public class VideoVisualAssetServiceTests
         Assert.Null(await testDb.Db.VideoVisualAssets.FindAsync(rendered.Asset.Id));
     }
 
+    [Fact]
+    public async Task RenderLinkCard_SupportsAutoScrapeManualFallbackAndBlockedFailure()
+    {
+        await using var testDb = await SqliteTestDb.CreateAsync();
+        using var workspace = new TempVideoWorkspace();
+
+        var studioOptions = Options.Create(new VideoStudioOptions
+        {
+            VideosRootPath = workspace.VideosRoot,
+            TranscriptsRootPath = workspace.TranscriptsRoot
+        });
+        var llmOptions = Options.Create(new LlmOptions());
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Auth:JwtSecret"] = "test-secret-key-for-signed-urls-32-chars"
+            })
+            .Build();
+        var signedUrls = new SignedMediaUrlService(config, studioOptions);
+        var imageEngine = new FakeImageEngineClient(MinimalPng);
+        var credentialsResolver = new VideoLlmCredentialsResolver(
+            testDb.Db,
+            llmOptions,
+            studioOptions,
+            NullLogger<VideoLlmCredentialsResolver>.Instance);
+
+        var html = """
+        <html><head>
+          <meta property="og:title" content="Linux 7.0 Boosts Battery Life" />
+          <meta property="og:description" content="New power governor trims idle wattage." />
+          <meta property="og:site_name" content="Kernel Weekly" />
+        </head></html>
+        """;
+
+        var httpFactory = new FakeHttpClientFactory(req =>
+        {
+            var u = req.RequestUri!.ToString();
+            if (u.Contains("blocked.example.com", StringComparison.OrdinalIgnoreCase))
+            {
+                return new HttpResponseMessage(HttpStatusCode.Forbidden) { ReasonPhrase = "Forbidden" };
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new System.Net.Http.StringContent(html, System.Text.Encoding.UTF8, "text/html")
+            };
+        });
+
+        var fetcher = new LinkPreviewMetadataFetcher(
+            httpFactory,
+            NullLogger<LinkPreviewMetadataFetcher>.Instance,
+            dnsResolver: (_, _) => Task.FromResult(new[] { IPAddress.Parse("93.184.216.34") }));
+
+        var service = new VideoVisualAssetService(
+            testDb.Db,
+            imageEngine,
+            new FakeChartDatasourceOrchestrator(),
+            new FakeImageGenerationClient(MinimalPng),
+            signedUrls,
+            credentialsResolver,
+            httpFactory,
+            new CodeImageRenderer(),
+            studioOptions,
+            NullLogger<VideoVisualAssetService>.Instance,
+            fetcher);
+
+        var userId = Guid.NewGuid();
+        var project = VideoProject.Create(userId, "Link Card Episode");
+        testDb.Db.VideoProjects.Add(project);
+        await testDb.Db.SaveChangesAsync();
+
+        var scraped = await service.RenderLinkCardAsync(
+            userId,
+            project.Id,
+            new RenderVideoLinkCardRequest(
+                Url: "https://kernel.example.com/linux-7",
+                Badge: "NEWS",
+                HighlightQuote: "Idle wattage dropped by 18%."));
+
+        Assert.True(scraped.IsSuccess);
+        Assert.Equal(VideoVisualAssetKind.LinkCard, scraped.Asset!.Kind);
+        Assert.NotNull(imageEngine.LastLinkCardRequest);
+        Assert.Equal("Linux 7.0 Boosts Battery Life", imageEngine.LastLinkCardRequest!.Headline);
+        Assert.Equal("Kernel Weekly", imageEngine.LastLinkCardRequest.SiteName);
+        Assert.Equal("NEWS", imageEngine.LastLinkCardRequest.Badge);
+
+        var blockedNoFallback = await service.RenderLinkCardAsync(
+            userId,
+            project.Id,
+            new RenderVideoLinkCardRequest(Url: "https://blocked.example.com/paywall"));
+
+        Assert.False(blockedNoFallback.IsSuccess);
+        Assert.Contains("403", blockedNoFallback.Error!);
+
+        var blockedWithFallback = await service.RenderLinkCardAsync(
+            userId,
+            project.Id,
+            new RenderVideoLinkCardRequest(
+                Url: "https://blocked.example.com/paywall",
+                Headline: "Paywalled Headline Override",
+                Excerpt: "Manual summary from search",
+                Layout: "compact",
+                Theme: "light"));
+
+        Assert.True(blockedWithFallback.IsSuccess);
+        Assert.Equal("compact", imageEngine.LastLinkCardRequest.Layout);
+        Assert.Equal("light", imageEngine.LastLinkCardRequest.Theme);
+        Assert.Equal("Paywalled Headline Override", imageEngine.LastLinkCardRequest.Headline);
+    }
+
+    [Fact]
+    public async Task UploadImageAsync_PersistsUploadedImageAndRejectsInvalidInputs()
+    {
+        await using var testDb = await SqliteTestDb.CreateAsync();
+        using var workspace = new TempVideoWorkspace();
+
+        var studioOptions = Options.Create(new VideoStudioOptions
+        {
+            VideosRootPath = workspace.VideosRoot,
+            TranscriptsRootPath = workspace.TranscriptsRoot
+        });
+        var llmOptions = Options.Create(new LlmOptions());
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Auth:JwtSecret"] = "test-secret-key-for-signed-urls-32-chars"
+            })
+            .Build();
+        var signedUrls = new SignedMediaUrlService(config, studioOptions);
+        var imageEngine = new FakeImageEngineClient(MinimalPng);
+        var credentialsResolver = new VideoLlmCredentialsResolver(
+            testDb.Db,
+            llmOptions,
+            studioOptions,
+            NullLogger<VideoLlmCredentialsResolver>.Instance);
+
+        var service = new VideoVisualAssetService(
+            testDb.Db,
+            imageEngine,
+            new FakeChartDatasourceOrchestrator(),
+            new FakeImageGenerationClient(MinimalPng),
+            signedUrls,
+            credentialsResolver,
+            new FakeHttpClientFactory(_ => new HttpResponseMessage(HttpStatusCode.OK)),
+            new CodeImageRenderer(),
+            studioOptions,
+            NullLogger<VideoVisualAssetService>.Instance);
+
+        var userId = Guid.NewGuid();
+        var project = VideoProject.Create(userId, "Upload Image Episode");
+        testDb.Db.VideoProjects.Add(project);
+        await testDb.Db.SaveChangesAsync();
+
+        await using var pngStream = new MemoryStream(MinimalPng);
+        var uploaded = await service.UploadImageAsync(
+            userId,
+            project.Id,
+            new UploadVideoImageCommand(pngStream, "architecture-slide.png", "application/octet-stream", MinimalPng.Length));
+
+        Assert.True(uploaded.IsSuccess);
+        Assert.NotNull(uploaded.Asset);
+        Assert.Equal(VideoVisualAssetKind.UploadedImage, uploaded.Asset!.Kind);
+        Assert.Equal("architecture-slide", uploaded.Asset.Title);
+        Assert.Equal(1920, uploaded.Asset.Width);
+        Assert.Equal(1080, uploaded.Asset.Height);
+
+        await using var svgStream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes("<svg></svg>"));
+        var rejectedSvg = await service.UploadImageAsync(
+            userId,
+            project.Id,
+            new UploadVideoImageCommand(svgStream, "vector.svg", "image/svg+xml", 11));
+        Assert.False(rejectedSvg.IsSuccess);
+
+        await using var textStream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes("hello"));
+        var rejectedText = await service.UploadImageAsync(
+            userId,
+            project.Id,
+            new UploadVideoImageCommand(textStream, "notes.txt", "text/plain", 5));
+        Assert.False(rejectedText.IsSuccess);
+
+        await using var emptyStream = new MemoryStream();
+        var rejectedEmpty = await service.UploadImageAsync(
+            userId,
+            project.Id,
+            new UploadVideoImageCommand(emptyStream, "empty.png", "image/png", 0));
+        Assert.False(rejectedEmpty.IsSuccess);
+    }
+
     private sealed class FakeHttpClientFactory(Func<HttpRequestMessage, HttpResponseMessage> handler) : IHttpClientFactory
     {
         public HttpClient CreateClient(string name) => new(new StubHttpMessageHandler(handler));
@@ -568,6 +757,14 @@ public class VideoVisualAssetServiceTests
 
         public Task<byte[]> RenderDiagramAsync(DiagramRenderRequest request, CancellationToken ct = default)
             => Task.FromResult(pngBytes);
+
+        public LinkCardRenderRequest? LastLinkCardRequest { get; private set; }
+
+        public Task<byte[]> RenderLinkCardAsync(LinkCardRenderRequest request, CancellationToken ct = default)
+        {
+            LastLinkCardRequest = request;
+            return Task.FromResult(pngBytes);
+        }
 
         public Task<bool> HealthCheckAsync(CancellationToken ct = default)
             => Task.FromResult(true);

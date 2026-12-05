@@ -6,6 +6,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Optional
+from .ass_builder import build_ass_document
 from .encoder import build_video_encoder_args, detect_h264_encoder
 from .filtergraph_builder import build_render_filtergraph
 from .models import RenderJobStatus, RenderRequest, RenderStartResponse
@@ -44,13 +45,32 @@ class RenderManager:
             source_clips_meta.append((cid, probe.hasAudio))
 
         any_has_audio = any(ha for _, ha in source_clips_meta)
-        filter_script, expected_duration = build_render_filtergraph(
-            request.edl,
-            any_has_audio,
-            overlay_paths,
-            source_clips=source_clips_meta,
-        )
-        encoder = detect_h264_encoder(request.encoderOverride)
+        ass_content = build_ass_document(request.edl, request.captionCues)
+        ass_path: Optional[Path] = None
+        if ass_content is not None:
+            with tempfile.NamedTemporaryFile(
+                "w",
+                prefix="sw_sub_",
+                suffix=".ass",
+                delete=False,
+                encoding="utf-8",
+            ) as tmp_ass:
+                tmp_ass.write(ass_content)
+                ass_path = Path(tmp_ass.name)
+
+        try:
+            filter_script, expected_duration = build_render_filtergraph(
+                request.edl,
+                any_has_audio,
+                overlay_paths,
+                source_clips=source_clips_meta,
+                subtitle_ass_path=ass_path,
+            )
+            encoder = detect_h264_encoder(request.encoderOverride)
+        except Exception:
+            if ass_path is not None:
+                ass_path.unlink(missing_ok=True)
+            raise
 
         job_id = (request.jobId or "").strip() or uuid.uuid4().hex
         initial_status = RenderJobStatus(
@@ -74,6 +94,7 @@ class RenderManager:
             any_has_audio,
             encoder,
             request.encoderOverride,
+            ass_path,
         )
 
         return RenderStartResponse(jobId=job_id, status="queued", encoder=encoder)
@@ -151,6 +172,7 @@ class RenderManager:
         has_audio: bool,
         encoder: str,
         encoder_override: Optional[str],
+        ass_path: Optional[Path] = None,
     ) -> None:
         self._update_job(job_id, status="running", progressPercent=1)
         try:
@@ -186,6 +208,8 @@ class RenderManager:
                     raise RuntimeError(f"FFmpeg render failed (exit {rc}): {stderr[-600:]}")
             finally:
                 script_path.unlink(missing_ok=True)
+                if ass_path is not None:
+                    ass_path.unlink(missing_ok=True)
 
             out_probe = probe_video(output_path)
             self._update_job(

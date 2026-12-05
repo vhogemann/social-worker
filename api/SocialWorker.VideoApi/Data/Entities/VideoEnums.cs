@@ -48,7 +48,8 @@ public enum VideoVisualAssetKind
     GeneratedImage = 2,
     UploadedImage = 3,
     TemplateCard = 4,
-    CodeBlock = 5
+    CodeBlock = 5,
+    LinkCard = 6
 }
 
 public enum VideoSourceClipStatus

@@ -15,6 +15,7 @@ import Tabs from "@mui/material/Tabs";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import AddOutlinedIcon from "@mui/icons-material/AddOutlined";
+import AddPhotoAlternateOutlinedIcon from "@mui/icons-material/AddPhotoAlternateOutlined";
 import ArrowBackOutlinedIcon from "@mui/icons-material/ArrowBackOutlined";
 import CheckIcon from "@mui/icons-material/Check";
 import CloseIcon from "@mui/icons-material/Close";
@@ -22,34 +23,57 @@ import ContentCutOutlinedIcon from "@mui/icons-material/ContentCutOutlined";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import DownloadOutlinedIcon from "@mui/icons-material/DownloadOutlined";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
+import LinkOutlinedIcon from "@mui/icons-material/LinkOutlined";
 import MovieFilterOutlinedIcon from "@mui/icons-material/MovieFilterOutlined";
+import ReplayOutlinedIcon from "@mui/icons-material/ReplayOutlined";
 import RestoreOutlinedIcon from "@mui/icons-material/RestoreOutlined";
 import SendRoundedIcon from "@mui/icons-material/SendRounded";
+import TuneOutlinedIcon from "@mui/icons-material/TuneOutlined";
 import UploadFileOutlinedIcon from "@mui/icons-material/UploadFileOutlined";
 import VideocamOutlinedIcon from "@mui/icons-material/VideocamOutlined";
 import {
   answerVideoQuestions,
   deleteVideoClip,
+  deleteVideoVisualAsset,
   getVideoChatHistory,
   getVideoProject,
   rebuildVideoBaselineEdl,
   renameVideoClip,
   restoreVideoEdlRevision,
+  retryVideoClipIngest,
   streamVideoChat,
   triggerVideoRender,
   updateVideoEdl,
+  updateVideoProject,
+  uploadVideoVisualAsset,
+  type LinkCardLayout,
   type VideoAgentMessage,
   type VideoAgentQuestionAnswer,
   type VideoAgentQuestionBatch,
   type VideoEdl,
   type VideoProjectDetailDto,
+  type VideoVisualAssetDto,
 } from "../../api/videos";
+import { AddLinkCardDialog } from "./AddLinkCardDialog";
 import { AgentQuestionCards } from "./AgentQuestionCards";
+import { CaptionsPanel } from "./CaptionsPanel";
 import { EdlPreviewPlayer } from "./EdlPreviewPlayer";
 import { EdlTimeline } from "./EdlTimeline";
+import { ProjectSettingsDialog, type ProjectSettingsSavePayload } from "./ProjectSettingsDialog";
 import { TranscriptPanel } from "./TranscriptPanel";
-import { formatTimecode, mapSourceToTimeline, mapTimelineToSource } from "./edlTimelineMath";
+import {
+  addOverlayToEdl,
+  formatTimecode,
+  mapSourceToTimeline,
+  mapTimelineToSource,
+} from "./edlTimelineMath";
 import { uploadVideoResumable, type UploadProgressInfo } from "./ResumableVideoUploader";
+
+const STARTER_CHAT_PROMPTS = [
+  "Tighten pacing to target duration",
+  "Enable word-highlight captions",
+  "Suggest visual overlays & link cards",
+];
 
 export const VideoStudioPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -57,6 +81,8 @@ export const VideoStudioPage: React.FC = () => {
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const addClipFileInputRef = useRef<HTMLInputElement>(null);
   const addClipCameraInputRef = useRef<HTMLInputElement>(null);
+  const visualImageInputRef = useRef<HTMLInputElement>(null);
+  const edlDirtyRef = useRef(false);
 
   const [detail, setDetail] = useState<VideoProjectDetailDto | null>(null);
   const [messages, setMessages] = useState<VideoAgentMessage[]>([]);
@@ -77,12 +103,21 @@ export const VideoStudioPage: React.FC = () => {
   const [uploadProgress, setUploadProgress] = useState<UploadProgressInfo | null>(null);
   const [uploadingRaw, setUploadingRaw] = useState(false);
   const [uploadingLabel, setUploadingLabel] = useState<string | null>(null);
+  const [uploadingVisual, setUploadingVisual] = useState(false);
+  const [busyAssetId, setBusyAssetId] = useState<string | null>(null);
   const [editingClipId, setEditingClipId] = useState<string | null>(null);
   const [editingClipTitle, setEditingClipTitle] = useState("");
+  const [linkCardDialogOpen, setLinkCardDialogOpen] = useState(false);
+  const [settingsDialogOpen, setSettingsDialogOpen] = useState(false);
+  const [savingSettings, setSavingSettings] = useState(false);
   const [seekSource, setSeekSource] = useState<{ time: number; clipId?: string | null; seq: number } | null>(null);
   const [seekTimeline, setSeekTimeline] = useState<{ time: number; seq: number } | null>(null);
 
-  const loadAll = useCallback(async () => {
+  useEffect(() => {
+    edlDirtyRef.current = edlDirty;
+  }, [edlDirty]);
+
+  const loadAll = useCallback(async (opts?: { preserveDirtyEdl?: boolean }) => {
     if (!id) return;
     try {
       const [projectData, historyData] = await Promise.all([
@@ -90,8 +125,10 @@ export const VideoStudioPage: React.FC = () => {
         getVideoChatHistory(id),
       ]);
       setDetail(projectData);
-      setDraftEdl(projectData.currentEdl ?? null);
-      setEdlDirty(false);
+      if (!(opts?.preserveDirtyEdl && edlDirtyRef.current)) {
+        setDraftEdl(projectData.currentEdl ?? null);
+        setEdlDirty(false);
+      }
       setMessages(historyData.messages);
       setQuestionBatches(historyData.questionBatches);
       setError(null);
@@ -115,7 +152,7 @@ export const VideoStudioPage: React.FC = () => {
     if (status !== "Ingesting" && status !== "Rendering" && !anyClipBusy) return;
 
     const timer = setInterval(() => {
-      void loadAll();
+      void loadAll({ preserveDirtyEdl: true });
     }, 3000);
     return () => clearInterval(timer);
   }, [detail, loadAll]);
@@ -149,17 +186,23 @@ export const VideoStudioPage: React.FC = () => {
     }
   };
 
-  const handleSendChat = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!id || !chatInput.trim() || sendingChat) return;
-    const text = chatInput.trim();
-    setChatInput("");
+  const sendChatMessage = async (text: string) => {
+    if (!id || !text.trim() || sendingChat) return;
+    const trimmed = text.trim();
     setMessages((prev) => [
       ...prev,
-      { id: `local_${Date.now()}`, role: "user", content: text, createdAt: new Date().toISOString() },
+      { id: `local_${Date.now()}`, role: "user", content: trimmed, createdAt: new Date().toISOString() },
     ]);
 
-    await runStreamTurn((cb) => streamVideoChat(id, text, cb));
+    await runStreamTurn((cb) => streamVideoChat(id, trimmed, cb));
+  };
+
+  const handleSendChat = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!chatInput.trim() || sendingChat) return;
+    const text = chatInput.trim();
+    setChatInput("");
+    await sendChatMessage(text);
   };
 
   const handleAnswerQuestions = async (
@@ -170,18 +213,32 @@ export const VideoStudioPage: React.FC = () => {
     await runStreamTurn((cb) => answerVideoQuestions(id, batchId, answers, cb));
   };
 
-  const handleSaveTimelineEdl = async () => {
+  const handleSaveTimelineEdl = useCallback(async () => {
     if (!id || !draftEdl) return;
     setSavingEdl(true);
     try {
       await updateVideoEdl(id, draftEdl, "Manual timeline edit");
+      setEdlDirty(false);
       await loadAll();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to save EDL.");
     } finally {
       setSavingEdl(false);
     }
-  };
+  }, [id, draftEdl, loadAll]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+        if (!edlDirty || savingEdl || !draftEdl) return;
+        e.preventDefault();
+        void handleSaveTimelineEdl();
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [edlDirty, savingEdl, draftEdl, handleSaveTimelineEdl]);
 
   const handleTimelineTimeChange = useCallback((time: number) => {
     setCurrentTimelineTime(time);
@@ -219,12 +276,96 @@ export const VideoStudioPage: React.FC = () => {
     setRenderingTrigger(true);
     setError(null);
     try {
+      if (edlDirty && draftEdl) {
+        await updateVideoEdl(id, draftEdl, "Auto-saved before render");
+        setEdlDirty(false);
+      }
       await triggerVideoRender(id);
       await loadAll();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to start render.");
     } finally {
       setRenderingTrigger(false);
+    }
+  };
+
+  const handleSaveSettings = async (payload: ProjectSettingsSavePayload) => {
+    if (!id) return;
+    setSavingSettings(true);
+    setError(null);
+    try {
+      await updateVideoProject(id, payload.projectPatch);
+      const edlBase = draftEdl ?? detail?.currentEdl ?? null;
+      if (edlBase && payload.edlPatch) {
+        await updateVideoEdl(
+          id,
+          { ...edlBase, ...payload.edlPatch },
+          "Updated project & output settings"
+        );
+        setEdlDirty(false);
+      }
+      setSettingsDialogOpen(false);
+      await loadAll();
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const handleUploadVisualImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !id) return;
+    setUploadingVisual(true);
+    setError(null);
+    try {
+      const asset = await uploadVideoVisualAsset(id, file);
+      setDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              visualAssets: [...prev.visualAssets, asset],
+            }
+          : prev
+      );
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to upload image asset.");
+    } finally {
+      setUploadingVisual(false);
+      e.target.value = "";
+    }
+  };
+
+  const handleDeleteVisualAsset = async (assetId: string) => {
+    if (!id) return;
+    setBusyAssetId(assetId);
+    setError(null);
+    try {
+      await deleteVideoVisualAsset(id, assetId);
+      setDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              visualAssets: prev.visualAssets.filter((a) => a.id !== assetId),
+            }
+          : prev
+      );
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to delete visual asset.");
+    } finally {
+      setBusyAssetId(null);
+    }
+  };
+
+  const handleRetryClipIngest = async (clipId: string) => {
+    if (!id) return;
+    setSavingEdl(true);
+    setError(null);
+    try {
+      await retryVideoClipIngest(id, clipId);
+      await loadAll({ preserveDirtyEdl: true });
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to retry clip ingest.");
+    } finally {
+      setSavingEdl(false);
     }
   };
 
@@ -439,6 +580,26 @@ export const VideoStudioPage: React.FC = () => {
               Download Final MP4
             </Button>
           )}
+          {detail.signedSubtitlesUrl && (
+            <Button
+              variant="outlined"
+              startIcon={<DownloadOutlinedIcon />}
+              component="a"
+              href={detail.signedSubtitlesUrl}
+              download={`${project.title}.srt`}
+              data-testid="header-download-srt-btn"
+            >
+              Download SRT
+            </Button>
+          )}
+          <Button
+            variant="outlined"
+            startIcon={<TuneOutlinedIcon />}
+            onClick={() => setSettingsDialogOpen(true)}
+            data-testid="open-project-settings-btn"
+          >
+            Settings
+          </Button>
           <Button
             variant="outlined"
             startIcon={<ContentCutOutlinedIcon />}
@@ -463,7 +624,9 @@ export const VideoStudioPage: React.FC = () => {
           >
             {project.status === "Rendering"
               ? `Rendering (${project.renderProgressPercent}%)`
-              : "Render Final Video"}
+              : edlDirty
+                ? "Save & Render"
+                : "Render Final Video"}
           </Button>
         </Stack>
       </Stack>
@@ -471,6 +634,31 @@ export const VideoStudioPage: React.FC = () => {
       {error && (
         <Alert severity="error" sx={{ mb: 2 }}>
           {error}
+        </Alert>
+      )}
+
+      {project.status === "Failed" && (
+        <Alert
+          severity="error"
+          sx={{ mb: 2 }}
+          data-testid="project-failed-alert"
+          action={
+            (() => {
+              const failedClip = sourceClips.find((c) => c.status === "Failed");
+              return failedClip ? (
+                <Button
+                  size="small"
+                  color="inherit"
+                  onClick={() => void handleRetryClipIngest(failedClip.id)}
+                  data-testid="project-failed-retry-btn"
+                >
+                  Retry Ingest
+                </Button>
+              ) : undefined;
+            })()
+          }
+        >
+          {project.errorMessage || "Video processing failed."}
         </Alert>
       )}
 
@@ -537,6 +725,7 @@ export const VideoStudioPage: React.FC = () => {
             signedOutputUrl={detail.signedOutputUrl}
             edl={effectiveEdl}
             sourceClips={sourceClips}
+            transcript={detail.transcript}
             projectAspectRatio={project.aspectRatio}
             projectFramingMode={project.framingMode}
             visualAssets={detail.visualAssets}
@@ -573,9 +762,25 @@ export const VideoStudioPage: React.FC = () => {
                 }}
               >
                 {messages.length === 0 && !streamingText && (
-                  <Typography variant="body2" color="text.secondary">
-                    Ask the producer to trim to {Math.round(project.targetDurationSeconds / 60)} minutes, add charts, or inspect retake clusters.
-                  </Typography>
+                  <Stack spacing={1.25}>
+                    <Typography variant="body2" color="text.secondary">
+                      Ask the producer to trim to {Math.round(project.targetDurationSeconds / 60)} minutes, add charts, or inspect retake clusters.
+                    </Typography>
+                    <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+                      {STARTER_CHAT_PROMPTS.map((prompt) => (
+                        <Chip
+                          key={prompt}
+                          size="small"
+                          label={prompt}
+                          variant="outlined"
+                          clickable
+                          disabled={sendingChat}
+                          onClick={() => void sendChatMessage(prompt)}
+                          data-testid={`starter-chat-chip-${prompt.slice(0, 12).toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}
+                        />
+                      ))}
+                    </Stack>
+                  </Stack>
                 )}
 
                 {messages.map((m) => (
@@ -677,6 +882,10 @@ export const VideoStudioPage: React.FC = () => {
           scrollButtons="auto"
         >
           <Tab label={`Transcript (${totalTranscriptLines})`} />
+          <Tab
+            label={`Captions${effectiveEdl?.captions?.enabled ? " (ON)" : ""}`}
+            data-testid="studio-tab-captions"
+          />
           <Tab label={`Visuals (${detail.visualAssets.length})`} />
           <Tab label={`Clips (${sourceClips.length})`} />
           <Tab label={`Revisions (${detail.revisions.length})`} />
@@ -696,51 +905,139 @@ export const VideoStudioPage: React.FC = () => {
           )}
 
           {activeTab === 1 && (
-            detail.visualAssets.length === 0 ? (
-              <Typography variant="caption" color="text.secondary">
-                Ask the AI Producer to generate charts, Mermaid diagrams, social cards, code snippets, or web images.
-              </Typography>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {detail.visualAssets.map((asset) => {
-                  const refOverlay = effectiveEdl?.overlays.find(
-                    (o) => o.mediaAssetId === asset.id
-                  );
-                  return (
-                    <Card key={asset.id} variant="outlined" sx={{ borderRadius: 2 }}>
-                      <img
-                        src={asset.signedUrl}
-                        alt={asset.title}
-                        className="w-full h-36 object-contain bg-black"
-                      />
-                      <CardContent sx={{ p: 1.5 }}>
-                        <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" sx={{ mb: 0.75 }}>
-                          <Chip size="small" label={asset.kind} />
-                          <Typography variant="caption" color="text.secondary">
-                            {asset.width}x{asset.height}
-                          </Typography>
-                          {refOverlay && (
-                            <Chip
-                              size="small"
-                              color="primary"
-                              variant="outlined"
-                              label={`On Timeline (${formatTimecode(refOverlay.timelineStart)})`}
-                              onClick={() => triggerSeekTimeline(refOverlay.timelineStart)}
-                            />
-                          )}
-                        </Stack>
-                        <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>
-                          {asset.title}
-                        </Typography>
-                      </CardContent>
-                    </Card>
-                  );
-                })}
-              </div>
-            )
+            <CaptionsPanel
+              edl={effectiveEdl}
+              sourceClips={sourceClips}
+              transcript={detail.transcript}
+              signedSubtitlesUrl={detail.signedSubtitlesUrl}
+              saving={savingEdl}
+              onChangeEdl={(nextEdl) => {
+                setDraftEdl(nextEdl);
+                setEdlDirty(true);
+              }}
+              onSeekTimeline={triggerSeekTimeline}
+            />
           )}
 
           {activeTab === 2 && (
+            <Stack spacing={2}>
+              <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1}>
+                <Typography variant="caption" color="text.secondary">
+                  Generate charts, diagrams, code snippets, upload screenshots, or create URL news link cards.
+                </Typography>
+                <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+                  <input
+                    ref={visualImageInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    className="hidden"
+                    onChange={handleUploadVisualImage}
+                    data-testid="upload-visual-image-input"
+                  />
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    startIcon={<AddPhotoAlternateOutlinedIcon />}
+                    disabled={uploadingVisual}
+                    onClick={() => visualImageInputRef.current?.click()}
+                    data-testid="upload-visual-image-btn"
+                  >
+                    {uploadingVisual ? "Uploading..." : "Upload Image"}
+                  </Button>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    startIcon={<LinkOutlinedIcon />}
+                    onClick={() => setLinkCardDialogOpen(true)}
+                    data-testid="add-link-card-btn"
+                  >
+                    Add Link Card
+                  </Button>
+                </Stack>
+              </Stack>
+
+              {detail.visualAssets.length === 0 ? (
+                <Typography variant="caption" color="text.secondary">
+                  No visual assets created yet.
+                </Typography>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {detail.visualAssets.map((asset) => {
+                    const refOverlay = effectiveEdl?.overlays.find(
+                      (o) => o.mediaAssetId === asset.id
+                    );
+                    const isDeletingAsset = busyAssetId === asset.id;
+                    return (
+                      <Card key={asset.id} variant="outlined" sx={{ borderRadius: 2 }}>
+                        <img
+                          src={asset.signedUrl}
+                          alt={asset.title}
+                          className="w-full h-36 object-contain bg-black"
+                        />
+                        <CardContent sx={{ p: 1.5 }}>
+                          <Stack direction="row" spacing={0.75} alignItems="center" justifyContent="space-between" sx={{ mb: 0.75 }}>
+                            <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap">
+                              <Chip size="small" label={asset.kind} />
+                              <Typography variant="caption" color="text.secondary">
+                                {asset.width}x{asset.height}
+                              </Typography>
+                              {refOverlay ? (
+                                <Chip
+                                  size="small"
+                                  color="primary"
+                                  variant="outlined"
+                                  label={`On Timeline (${formatTimecode(refOverlay.timelineStart)})`}
+                                  onClick={() => triggerSeekTimeline(refOverlay.timelineStart)}
+                                />
+                              ) : (
+                                effectiveEdl && (
+                                  <Button
+                                    size="small"
+                                    variant="text"
+                                    onClick={() => {
+                                      const { edl: nextEdl } = addOverlayToEdl(
+                                        effectiveEdl,
+                                        asset,
+                                        currentTimelineTime
+                                      );
+                                      setDraftEdl(nextEdl);
+                                      setEdlDirty(true);
+                                    }}
+                                  >
+                                    Place at Playhead
+                                  </Button>
+                                )
+                              )}
+                            </Stack>
+                            <IconButton
+                              size="small"
+                              color="error"
+                              aria-label={`Delete ${asset.title}`}
+                              disabled={Boolean(refOverlay) || isDeletingAsset}
+                              title={
+                                refOverlay
+                                  ? "Remove this asset from the timeline before deleting"
+                                  : "Delete unused asset"
+                              }
+                              onClick={() => void handleDeleteVisualAsset(asset.id)}
+                              data-testid={`delete-visual-asset-btn-${asset.id}`}
+                            >
+                              <DeleteOutlineIcon fontSize="small" />
+                            </IconButton>
+                          </Stack>
+                          <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>
+                            {asset.title}
+                          </Typography>
+                        </CardContent>
+                      </Card>
+                    );
+                  })}
+                </div>
+              )}
+            </Stack>
+          )}
+
+          {activeTab === 3 && (
             sourceClips.length === 0 ? (
               <Typography variant="caption" color="text.secondary">
                 No source clips uploaded yet.
@@ -846,6 +1143,19 @@ export const VideoStudioPage: React.FC = () => {
                       </Box>
 
                       <Stack direction="row" spacing={1}>
+                        {clip.status === "Failed" && (
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            color="warning"
+                            startIcon={<ReplayOutlinedIcon />}
+                            disabled={savingEdl}
+                            onClick={() => void handleRetryClipIngest(clip.id)}
+                            data-testid={`retry-clip-ingest-btn-${clip.id}`}
+                          >
+                            Retry Ingest
+                          </Button>
+                        )}
                         {isUsedInEdl && (
                           <Button
                             size="small"
@@ -875,7 +1185,7 @@ export const VideoStudioPage: React.FC = () => {
             )
           )}
 
-          {activeTab === 3 && (
+          {activeTab === 4 && (
             detail.revisions.length === 0 ? (
               <Typography variant="caption" color="text.secondary">
                 No revisions saved yet.
@@ -920,6 +1230,43 @@ export const VideoStudioPage: React.FC = () => {
           )}
         </CardContent>
       </Card>
+
+      <AddLinkCardDialog
+        open={linkCardDialogOpen}
+        projectId={project.id}
+        hasEdl={Boolean(effectiveEdl)}
+        onClose={() => setLinkCardDialogOpen(false)}
+        onCreated={(asset: VideoVisualAssetDto, opts: { placeOnTimeline: boolean; layout: LinkCardLayout }) => {
+          setDetail((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  visualAssets: [...prev.visualAssets, asset],
+                }
+              : prev
+          );
+          if (opts.placeOnTimeline && effectiveEdl) {
+            const targetLayout = opts.layout === "compact" ? "lower_third" : "split_top";
+            const { edl: nextEdl } = addOverlayToEdl(
+              effectiveEdl,
+              asset,
+              currentTimelineTime,
+              targetLayout
+            );
+            setDraftEdl(nextEdl);
+            setEdlDirty(true);
+          }
+        }}
+      />
+
+      <ProjectSettingsDialog
+        open={settingsDialogOpen}
+        project={project}
+        edl={effectiveEdl}
+        saving={savingSettings}
+        onClose={() => setSettingsDialogOpen(false)}
+        onSave={handleSaveSettings}
+      />
     </Box>
   );
 };

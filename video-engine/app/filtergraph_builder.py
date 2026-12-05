@@ -94,11 +94,17 @@ def _overlay_layout_spec(layout: str, width: int, height: int) -> tuple[str, str
     )
 
 
+def _escape_ffmpeg_filter_path(path: Path) -> str:
+    raw = str(path)
+    return raw.replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
+
+
 def build_render_filtergraph(
     edl: VideoEdl,
     has_audio: bool,
     resolved_overlay_paths: list[Path],
     source_clips: Optional[list[tuple[str, bool]]] = None,
+    subtitle_ass_path: Optional[Path] = None,
 ) -> tuple[str, float]:
     if not edl.segments:
         raise ValueError("EDL must contain at least one segment.")
@@ -250,6 +256,11 @@ def build_render_filtergraph(
             f"enable='between(t,{ov.timelineStart:.3f},{ov.timelineEnd:.3f})':eof_action=pass[{next_video_label}];"
         )
         current_video_label = next_video_label
+
+    if subtitle_ass_path is not None:
+        escaped_ass = _escape_ffmpeg_filter_path(subtitle_ass_path)
+        lines.append(f"[{current_video_label}]ass='{escaped_ass}'[v_sub];")
+        current_video_label = "v_sub"
 
     if current_video_label != "v_out":
         lines.append(f"[{current_video_label}]null[v_out]")

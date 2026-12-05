@@ -9,7 +9,7 @@ using SocialWorker.VideoApi.Features.Edl.Services;
 namespace SocialWorker.VideoApi.Features.Agent.Tools;
 
 public sealed record UpdateVideoEdlArgs(
-    VideoEdl Edl,
+    JsonElement Edl,
     string? Summary = null,
     Guid? ProjectId = null);
 
@@ -68,6 +68,33 @@ public sealed class UpdateVideoEdlTool : AgentToolBase<UpdateVideoEdlArgs, objec
                   "transitionDurationMs": { "type": "integer" }
                 }
               }
+            },
+            "textOverlays": {
+              "type": "array",
+              "description": "Optional burned-in text overlays (titles, callouts, lower thirds, badges) on the output timeline. Omit to preserve existing textOverlays.",
+              "items": {
+                "type": "object",
+                "required": ["id", "text", "timelineStart", "timelineEnd"],
+                "properties": {
+                  "id": { "type": "string" },
+                  "text": { "type": "string" },
+                  "subtitle": { "type": "string" },
+                  "timelineStart": { "type": "number" },
+                  "timelineEnd": { "type": "number" },
+                  "preset": { "type": "string", "enum": ["title", "callout", "lower_third", "badge"] },
+                  "position": { "type": "string", "enum": ["top", "center", "bottom", "top_left", "top_right", "bottom_left", "bottom_right"] },
+                  "fontScale": { "type": "number" },
+                  "color": { "type": "string" },
+                  "backgroundColor": { "type": "string" },
+                  "backgroundOpacity": { "type": "number" },
+                  "transition": { "type": "string", "enum": ["none", "fade"] },
+                  "transitionDurationMs": { "type": "integer" }
+                }
+              }
+            },
+            "captions": {
+              "type": "object",
+              "description": "Optional auto-synced caption styling & cue overrides. Omit to preserve existing caption settings."
             }
           }
         }
@@ -85,15 +112,18 @@ public sealed class UpdateVideoEdlTool : AgentToolBase<UpdateVideoEdlArgs, objec
     }
 
     public override string Name => "update_video_edl";
-    public override string Description => "Validates and persists a new EDL revision containing speech cut segments (sourceStart/sourceEnd) and visual overlays (timelineStart/timelineEnd).";
+    public override string Description => "Validates and persists a new EDL revision containing speech cut segments (sourceStart/sourceEnd), visual overlays, optional textOverlays, and captions.";
     public override JsonElement Parameters => Schema;
 
     public override async Task<object> ExecuteAsync(UpdateVideoEdlArgs args, AgentToolContext context)
     {
-        if (args.Edl is null)
+        if (args.Edl.ValueKind != JsonValueKind.Object)
         {
-            throw new InvalidOperationException("edl is required.");
+            throw new InvalidOperationException("edl object is required.");
         }
+
+        var parsedEdl = JsonSerializer.Deserialize<VideoEdl>(args.Edl.GetRawText(), JsonOptions)
+            ?? throw new InvalidOperationException("edl could not be parsed.");
 
         var projectId = VideoToolSchemaHelper.ResolveProjectId(args.ProjectId, context);
 
@@ -103,8 +133,26 @@ public sealed class UpdateVideoEdlTool : AgentToolBase<UpdateVideoEdlArgs, objec
             .FirstOrDefaultAsync(p => p.Id == projectId && p.UserId == context.UserId, context.CancellationToken)
             ?? throw new InvalidOperationException($"Video project '{projectId}' not found.");
 
+        if (!string.IsNullOrWhiteSpace(project.CurrentEdlJson))
+        {
+            var existing = JsonSerializer.Deserialize<VideoEdl>(project.CurrentEdlJson, JsonOptions);
+            if (existing is not null)
+            {
+                var hasTextOverlaysProp = args.Edl.TryGetProperty("textOverlays", out _);
+                var hasCaptionsProp = args.Edl.TryGetProperty("captions", out _);
+                if (!hasTextOverlaysProp || !hasCaptionsProp)
+                {
+                    parsedEdl = parsedEdl with
+                    {
+                        TextOverlays = hasTextOverlaysProp ? parsedEdl.TextOverlays : existing.TextOverlays,
+                        Captions = hasCaptionsProp ? parsedEdl.Captions : existing.Captions
+                    };
+                }
+            }
+        }
+
         var knownAssets = project.VisualAssets.Select(a => a.Id).ToHashSet();
-        var validation = VideoClipEdlHelper.ValidateEdlForProject(_validator, args.Edl, project, knownAssets);
+        var validation = VideoClipEdlHelper.ValidateEdlForProject(_validator, parsedEdl, project, knownAssets);
         if (!validation.IsValid)
         {
             throw new InvalidOperationException("EDL validation failed: " + string.Join("; ", validation.Errors));
@@ -116,7 +164,7 @@ public sealed class UpdateVideoEdlTool : AgentToolBase<UpdateVideoEdlArgs, objec
             .MaxAsync(context.CancellationToken);
 
         var nextRevision = (maxRev ?? 0) + 1;
-        var edlJson = JsonSerializer.Serialize(args.Edl, JsonOptions);
+        var edlJson = JsonSerializer.Serialize(parsedEdl, JsonOptions);
         var summary = string.IsNullOrWhiteSpace(args.Summary) ? "Agent EDL refinement" : args.Summary.Trim();
 
         var revision = VideoEdlRevision.Create(
@@ -142,8 +190,10 @@ public sealed class UpdateVideoEdlTool : AgentToolBase<UpdateVideoEdlArgs, objec
             estimatedDurationSeconds = validation.EstimatedDurationSeconds,
             targetDurationSeconds = project.TargetDurationSeconds,
             deltaFromTargetSeconds = targetDelta,
-            segmentCount = args.Edl.Segments.Count,
-            overlayCount = args.Edl.Overlays.Count,
+            segmentCount = parsedEdl.Segments.Count,
+            overlayCount = parsedEdl.Overlays.Count,
+            textOverlayCount = parsedEdl.TextOverlays.Count,
+            captionsEnabled = parsedEdl.Captions.Enabled,
             summary
         };
     }

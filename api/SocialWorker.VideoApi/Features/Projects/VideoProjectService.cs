@@ -24,9 +24,11 @@ public interface IVideoProjectService
     Task<VideoOperationResult<VideoEdlRevisionDto>> RebuildBaselineEdlAsync(Guid userId, Guid projectId, RebuildBaselineRequest? request = null, CancellationToken ct = default);
     Task<VideoOperationResult<VideoSourceClipDto>> RenameClipAsync(Guid userId, Guid projectId, Guid clipId, UpdateVideoClipRequest request, CancellationToken ct = default);
     Task<VideoOperationResult<bool>> DeleteClipAsync(Guid userId, Guid projectId, Guid clipId, CancellationToken ct = default);
+    Task<VideoOperationResult<VideoSourceClipDto>> RetryClipIngestAsync(Guid userId, Guid projectId, Guid clipId, CancellationToken ct = default);
     Task<VideoOperationResult<RenderQueuedResponse>> TriggerRenderAsync(Guid userId, Guid projectId, TriggerRenderRequest request, CancellationToken ct = default);
     Task<IReadOnlyList<InternalRenderedProjectItemDto>> ListRenderedInternalAsync(Guid? userId, CancellationToken ct = default);
     Task<VideoOperationResult<VideoPackageDto>> GetPackageInternalAsync(Guid projectId, CancellationToken ct = default);
+    Task<(string Content, string FileName)?> BuildSubtitlesSrtAsync(Guid projectId, CancellationToken ct = default);
     Task<(string FullPath, string ContentType)?> ResolveMediaFileAsync(Guid projectId, string kind, Guid? assetId, CancellationToken ct = default);
 }
 
@@ -38,6 +40,7 @@ public sealed class VideoProjectService : IVideoProjectService
     private readonly IVideoEdlValidator _edlValidator;
     private readonly IVideoBaselineEdlBuilder _edlBuilder;
     private readonly IVideoPackageBuilder _packageBuilder;
+    private readonly IVideoCaptionBuilder _captionBuilder;
     private readonly ISignedMediaUrlService _signedUrlService;
     private readonly IBackgroundTaskQueue _taskQueue;
     private readonly VideoStudioOptions _options;
@@ -51,12 +54,14 @@ public sealed class VideoProjectService : IVideoProjectService
         ISignedMediaUrlService signedUrlService,
         IBackgroundTaskQueue taskQueue,
         IOptions<VideoStudioOptions> options,
-        ILogger<VideoProjectService> logger)
+        ILogger<VideoProjectService> logger,
+        IVideoCaptionBuilder? captionBuilder = null)
     {
         _db = db;
         _edlValidator = edlValidator;
         _edlBuilder = edlBuilder;
         _packageBuilder = packageBuilder;
+        _captionBuilder = captionBuilder ?? new VideoCaptionBuilder();
         _signedUrlService = signedUrlService;
         _taskQueue = taskQueue;
         _options = options.Value;
@@ -156,32 +161,15 @@ public sealed class VideoProjectService : IVideoProjectService
         var sourceClips = new List<VideoSourceClipDto>();
         foreach (var clip in project.SourceClips.OrderBy(c => c.ClipIndex))
         {
-            var clipTranscript = await _packageBuilder.LoadTranscriptByPathAsync(clip.TranscriptPath, ct);
-            var clipSilences = TryDeserialize<List<SilenceIntervalDto>>(clip.SilenceIntervalsJson) ?? [];
-            var clipWaveform = TryDeserialize<List<double>>(clip.WaveformPeaksJson) ?? [];
-            var clipRetakes = _edlBuilder.DetectRetakeClusters(clipTranscript);
-            var clipProxyUrl = !string.IsNullOrWhiteSpace(clip.ProxyVideoPath)
-                ? _signedUrlService.BuildSignedClipProxyUrl(project.Id, clip.Id)
-                : null;
-
-            sourceClips.Add(new VideoSourceClipDto(
-                clip.Id,
-                clip.ClipIndex,
-                clip.Title,
-                clip.Status,
-                clip.StatusMessage,
-                clip.ErrorMessage,
-                clip.DurationSeconds,
-                clip.Width,
-                clip.Height,
-                clip.Fps,
-                clipProxyUrl,
-                clipSilences,
-                clipWaveform,
-                clipTranscript,
-                clipRetakes,
-                clip.CreatedAt));
+            sourceClips.Add(await BuildSourceClipDtoAsync(project.Id, clip, ct));
         }
+
+        var hasAnyTranscript = !string.IsNullOrWhiteSpace(project.TranscriptPath)
+            || project.SourceClips.Any(c => !string.IsNullOrWhiteSpace(c.TranscriptPath));
+        var savedSrtPath = VideoStoragePathHelper.ResolveSafePath(_options.VideosRootPath, $"projects/{project.Id:D}/output.srt");
+        var signedSubtitlesUrl = (currentEdl is not null && hasAnyTranscript) || File.Exists(savedSrtPath)
+            ? _signedUrlService.BuildSignedSubtitlesUrl(project.Id)
+            : null;
 
         return VideoOperationResult<VideoProjectDetailDto>.Ok(new VideoProjectDetailDto(
             new VideoProjectSummaryDto(project),
@@ -194,7 +182,8 @@ public sealed class VideoProjectService : IVideoProjectService
             signedOutputUrl,
             assets,
             revisions,
-            sourceClips));
+            sourceClips,
+            signedSubtitlesUrl));
     }
 
     public async Task<VideoOperationResult<VideoProjectSummaryDto>> UpdateMetadataAsync(
@@ -453,31 +442,7 @@ public sealed class VideoProjectService : IVideoProjectService
         clip.Rename(request.Title);
         await _db.SaveChangesAsync(ct);
 
-        var clipTranscript = await _packageBuilder.LoadTranscriptByPathAsync(clip.TranscriptPath, ct);
-        var clipSilences = TryDeserialize<List<SilenceIntervalDto>>(clip.SilenceIntervalsJson) ?? [];
-        var clipWaveform = TryDeserialize<List<double>>(clip.WaveformPeaksJson) ?? [];
-        var clipRetakes = _edlBuilder.DetectRetakeClusters(clipTranscript);
-        var clipProxyUrl = !string.IsNullOrWhiteSpace(clip.ProxyVideoPath)
-            ? _signedUrlService.BuildSignedClipProxyUrl(project.Id, clip.Id)
-            : null;
-
-        return VideoOperationResult<VideoSourceClipDto>.Ok(new VideoSourceClipDto(
-            clip.Id,
-            clip.ClipIndex,
-            clip.Title,
-            clip.Status,
-            clip.StatusMessage,
-            clip.ErrorMessage,
-            clip.DurationSeconds,
-            clip.Width,
-            clip.Height,
-            clip.Fps,
-            clipProxyUrl,
-            clipSilences,
-            clipWaveform,
-            clipTranscript,
-            clipRetakes,
-            clip.CreatedAt));
+        return VideoOperationResult<VideoSourceClipDto>.Ok(await BuildSourceClipDtoAsync(project.Id, clip, ct));
     }
 
     public async Task<VideoOperationResult<bool>> DeleteClipAsync(
@@ -521,6 +486,66 @@ public sealed class VideoProjectService : IVideoProjectService
         TryDeleteRelativeFile(_options.TranscriptsRootPath, transcriptPath);
 
         return VideoOperationResult<bool>.Ok(true);
+    }
+
+    public async Task<VideoOperationResult<VideoSourceClipDto>> RetryClipIngestAsync(
+        Guid userId,
+        Guid projectId,
+        Guid clipId,
+        CancellationToken ct = default)
+    {
+        var project = await _db.VideoProjects
+            .Include(p => p.SourceClips)
+            .FirstOrDefaultAsync(p => p.Id == projectId && p.UserId == userId, ct);
+
+        if (project is null)
+        {
+            return VideoOperationResult<VideoSourceClipDto>.NotFound("Video project not found.");
+        }
+
+        var clip = project.SourceClips.FirstOrDefault(c => c.Id == clipId);
+        if (clip is null)
+        {
+            return VideoOperationResult<VideoSourceClipDto>.NotFound("Video source clip not found.");
+        }
+
+        if (clip.Status == VideoSourceClipStatus.Ready
+            || (clip.Status != VideoSourceClipStatus.Failed && project.Status != VideoProjectStatus.Failed))
+        {
+            return VideoOperationResult<VideoSourceClipDto>.Fail("Only failed clips can be retried.");
+        }
+
+        var rawPath = clip.RawVideoPath;
+        if (string.IsNullOrWhiteSpace(rawPath))
+        {
+            return VideoOperationResult<VideoSourceClipDto>.Fail("Raw video file is no longer available on disk. Please upload the clip again.");
+        }
+
+        var fullRawPath = VideoStoragePathHelper.ResolveSafePath(_options.VideosRootPath, rawPath);
+        if (!File.Exists(fullRawPath))
+        {
+            return VideoOperationResult<VideoSourceClipDto>.Fail("Raw video file is no longer available on disk. Please upload the clip again.");
+        }
+
+        clip.MarkIngesting("Retrying analysis and transcription...");
+        if (project.Status == VideoProjectStatus.Failed || project.CurrentEdlRevision == 0)
+        {
+            project.MarkIngesting("Retrying analysis and transcription...");
+        }
+
+        await _db.SaveChangesAsync(ct);
+
+        await _taskQueue.EnqueueAsync(
+            VideoIngestTaskHandler.TaskTypeName,
+            new VideoIngestTaskPayload(project.Id, clip.Id),
+            new EnqueueTaskOptions
+            {
+                DeduplicationKey = $"video-ingest:{project.Id:D}:{clip.Id:D}:retry:{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}",
+                MaxAttempts = 3
+            },
+            ct);
+
+        return VideoOperationResult<VideoSourceClipDto>.Ok(await BuildSourceClipDtoAsync(project.Id, clip, ct));
     }
 
     public async Task<VideoOperationResult<RenderQueuedResponse>> TriggerRenderAsync(
@@ -641,6 +666,75 @@ public sealed class VideoProjectService : IVideoProjectService
         return VideoOperationResult<VideoPackageDto>.Ok(package);
     }
 
+    public async Task<(string Content, string FileName)?> BuildSubtitlesSrtAsync(
+        Guid projectId,
+        CancellationToken ct = default)
+    {
+        var project = await _db.VideoProjects
+            .AsNoTracking()
+            .Include(p => p.SourceClips)
+            .FirstOrDefaultAsync(p => p.Id == projectId, ct);
+
+        if (project is null)
+        {
+            return null;
+        }
+
+        var safeFileBase = string.Concat(project.Title
+            .Select(ch => char.IsLetterOrDigit(ch) || ch == '-' || ch == '_' || ch == ' ' ? ch : '_'))
+            .Trim();
+        if (string.IsNullOrWhiteSpace(safeFileBase))
+        {
+            safeFileBase = "subtitles";
+        }
+        var fileName = $"{safeFileBase}.srt";
+
+        var edl = TryDeserialize<VideoEdl>(project.CurrentEdlJson);
+        if (edl is not null && edl.Segments.Count > 0)
+        {
+            var clipTranscripts = new Dictionary<Guid, TranscriptDocumentDto>();
+            foreach (var clip in project.SourceClips.OrderBy(c => c.ClipIndex))
+            {
+                if (!string.IsNullOrWhiteSpace(clip.TranscriptPath))
+                {
+                    var doc = await _packageBuilder.LoadTranscriptByPathAsync(clip.TranscriptPath, ct);
+                    if (doc is not null)
+                    {
+                        clipTranscripts[clip.Id] = doc;
+                    }
+                }
+            }
+
+            var defaultClipId = project.SourceClips
+                .OrderBy(c => c.ClipIndex)
+                .Select(c => (Guid?)c.Id)
+                .FirstOrDefault();
+            var fallbackTranscript = await _packageBuilder.LoadTranscriptAsync(project, ct);
+
+            if (clipTranscripts.Count > 0 || fallbackTranscript is not null)
+            {
+                var cues = _captionBuilder.BuildCaptionCues(edl, clipTranscripts, defaultClipId, fallbackTranscript);
+                var srt = _captionBuilder.BuildSrt(cues);
+                if (!string.IsNullOrWhiteSpace(srt))
+                {
+                    return (srt, fileName);
+                }
+            }
+        }
+
+        var savedSrtPath = VideoStoragePathHelper.ResolveSafePath(_options.VideosRootPath, $"projects/{project.Id:D}/output.srt");
+        if (File.Exists(savedSrtPath))
+        {
+            var content = await File.ReadAllTextAsync(savedSrtPath, ct);
+            if (!string.IsNullOrWhiteSpace(content))
+            {
+                return (content, fileName);
+            }
+        }
+
+        return null;
+    }
+
     public async Task<(string FullPath, string ContentType)?> ResolveMediaFileAsync(
         Guid projectId,
         string kind,
@@ -680,6 +774,38 @@ public sealed class VideoProjectService : IVideoProjectService
 
         var contentType = kind == "asset" ? "image/png" : "video/mp4";
         return (fullPath, contentType);
+    }
+
+    private async Task<VideoSourceClipDto> BuildSourceClipDtoAsync(
+        Guid projectId,
+        VideoSourceClip clip,
+        CancellationToken ct)
+    {
+        var clipTranscript = await _packageBuilder.LoadTranscriptByPathAsync(clip.TranscriptPath, ct);
+        var clipSilences = TryDeserialize<List<SilenceIntervalDto>>(clip.SilenceIntervalsJson) ?? [];
+        var clipWaveform = TryDeserialize<List<double>>(clip.WaveformPeaksJson) ?? [];
+        var clipRetakes = _edlBuilder.DetectRetakeClusters(clipTranscript);
+        var clipProxyUrl = !string.IsNullOrWhiteSpace(clip.ProxyVideoPath)
+            ? _signedUrlService.BuildSignedClipProxyUrl(projectId, clip.Id)
+            : null;
+
+        return new VideoSourceClipDto(
+            clip.Id,
+            clip.ClipIndex,
+            clip.Title,
+            clip.Status,
+            clip.StatusMessage,
+            clip.ErrorMessage,
+            clip.DurationSeconds,
+            clip.Width,
+            clip.Height,
+            clip.Fps,
+            clipProxyUrl,
+            clipSilences,
+            clipWaveform,
+            clipTranscript,
+            clipRetakes,
+            clip.CreatedAt);
     }
 
     private async Task<int> GetNextRevisionNumberAsync(Guid projectId, CancellationToken ct)

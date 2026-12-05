@@ -362,3 +362,115 @@ def test_multi_clip_interleaved_render_with_mismatched_sources_and_framing_overr
     assert out_probe["height"] == 1080
     assert out_probe["hasAudio"] is True
     assert 4.0 <= out_probe["duration"] <= 5.0
+
+
+def test_render_with_burned_in_word_highlight_captions_and_text_overlays(tmp_path, monkeypatch):
+    monkeypatch.setenv("VIDEOS_DIR", str(tmp_path))
+    monkeypatch.setenv("FFMPEG_ENCODER", "cpu")
+
+    clip_rel = "projects/caption-proj/raw.mp4"
+    output_rel = "projects/caption-proj/captioned_9_16.mp4"
+    clip_path = tmp_path / clip_rel
+    clip_path.parent.mkdir(parents=True, exist_ok=True)
+
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=duration=3.0:size=720x1280:rate=30",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=3.0",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            str(clip_path),
+        ],
+        check=True,
+        capture_output=True,
+    )
+
+    client = TestClient(app)
+    render_resp = client.post(
+        "/render",
+        json={
+            "sourceFilePath": clip_rel,
+            "outputFilePath": output_rel,
+            "encoderOverride": "cpu",
+            "captionCues": [
+                {
+                    "index": 0,
+                    "start": 0.1,
+                    "end": 1.6,
+                    "text": "Hello Social Worker",
+                    "words": [
+                        {"word": "Hello", "start": 0.1, "end": 0.55},
+                        {"word": "Social", "start": 0.6, "end": 1.05},
+                        {"word": "Worker", "start": 1.1, "end": 1.6},
+                    ],
+                },
+                {
+                    "index": 1,
+                    "start": 1.7,
+                    "end": 2.7,
+                    "text": "Now with captions!",
+                    "words": [
+                        {"word": "Now", "start": 1.7, "end": 1.95},
+                        {"word": "with", "start": 2.0, "end": 2.25},
+                        {"word": "captions!", "start": 2.3, "end": 2.7},
+                    ],
+                },
+            ],
+            "edl": {
+                "aspectRatio": "9:16",
+                "framingMode": "crop",
+                "segments": [{"id": "seg_01", "sourceStart": 0.0, "sourceEnd": 2.8}],
+                "overlays": [],
+                "textOverlays": [
+                    {
+                        "id": "txt_01",
+                        "text": "Quick Tip",
+                        "subtitle": "Part 1",
+                        "timelineStart": 0.2,
+                        "timelineEnd": 2.4,
+                        "preset": "callout",
+                        "position": "top",
+                        "fontScale": 1.1,
+                        "color": "#FFFFFF",
+                        "backgroundColor": "#1E293B",
+                        "backgroundOpacity": 0.85,
+                        "transition": "fade",
+                        "transitionDurationMs": 200,
+                    }
+                ],
+                "captions": {
+                    "enabled": True,
+                    "style": "word_highlight",
+                    "position": "bottom",
+                    "maxWordsPerCue": 3,
+                    "fontScale": 1.1,
+                    "uppercase": False,
+                    "primaryColor": "#FFFFFF",
+                    "highlightColor": "#FACC15",
+                },
+            },
+        },
+    )
+    assert render_resp.status_code == 202, render_resp.text
+    job = _poll_until_done(client, render_resp.json()["jobId"])
+    assert job["status"] == "completed", job
+    assert 2.5 <= job["outputDurationSeconds"] <= 3.1
+
+    out_probe = client.post("/probe", json={"filePath": output_rel}).json()
+    assert out_probe["width"] == 1080
+    assert out_probe["height"] == 1920
+    assert out_probe["hasAudio"] is True

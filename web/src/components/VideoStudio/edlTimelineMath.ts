@@ -1,4 +1,14 @@
-import type { VideoEdl, VideoEdlOverlay, VideoEdlSegment } from "../../api/videos";
+import type {
+  OverlayLayout,
+  TextOverlayPreset,
+  VideoEdl,
+  VideoEdlCaptionSettings,
+  VideoEdlOverlay,
+  VideoEdlSegment,
+  VideoEdlTextOverlay,
+  VideoVisualAssetDto,
+} from "../../api/videos";
+import { DEFAULT_CAPTION_SETTINGS } from "./captionTimelineMath";
 
 export interface TimelineSourceMapping {
   segmentIndex: number;
@@ -145,11 +155,18 @@ export function removeSegmentFromEdl(edl: VideoEdl, segmentId: string): VideoEdl
       ...o,
       timelineEnd: Math.min(o.timelineEnd, nextDuration),
     }));
+  const clampedTextOverlays = (edl.textOverlays ?? [])
+    .filter((t) => t.timelineStart < nextDuration - 0.1)
+    .map((t) => ({
+      ...t,
+      timelineEnd: Math.min(t.timelineEnd, nextDuration),
+    }));
 
   return {
     ...edl,
     segments: remaining,
     overlays: clampedOverlays,
+    textOverlays: clampedTextOverlays,
   };
 }
 
@@ -432,5 +449,378 @@ export function reorderSegmentInEdl(
   return {
     ...edl,
     segments: nextSegments,
+  };
+}
+
+export function addOverlayToEdl(
+  edl: VideoEdl,
+  asset: Pick<VideoVisualAssetDto, "id" | "kind" | "title" | "width" | "height">,
+  startSeconds: number,
+  layout?: OverlayLayout
+): { edl: VideoEdl; added: VideoEdlOverlay } {
+  const roundTenths = (v: number) => Math.round(v * 10) / 10;
+  const maxDur = getEditedDuration(edl);
+  const effectiveMax = maxDur > 0 ? maxDur : 5.0;
+  const start = roundTenths(Math.max(0, Math.min(startSeconds, Math.max(0, effectiveMax - 0.5))));
+  const end = roundTenths(Math.min(effectiveMax, Math.max(start + 0.5, start + 5.0)));
+
+  let maxNum = 0;
+  for (const overlay of edl.overlays) {
+    if (overlay.id.startsWith("ov_")) {
+      const parsed = Number.parseInt(overlay.id.slice(3), 10);
+      if (Number.isFinite(parsed) && parsed > maxNum) {
+        maxNum = parsed;
+      }
+    }
+  }
+  const id = `ov_${String(maxNum + 1).padStart(2, "0")}`;
+
+  const resolvedLayout: OverlayLayout =
+    layout ??
+    (asset.kind === "LinkCard" && asset.width > asset.height * 2 ? "lower_third" : "split_top");
+
+  const added: VideoEdlOverlay = {
+    id,
+    mediaAssetId: asset.id,
+    title: asset.title,
+    timelineStart: start,
+    timelineEnd: end,
+    layout: resolvedLayout,
+    transition: "fade",
+    transitionDurationMs: 300,
+  };
+
+  return {
+    edl: {
+      ...edl,
+      overlays: [...edl.overlays, added],
+    },
+    added,
+  };
+}
+
+export function splitSegmentAtTimelineTime(
+  edl: VideoEdl,
+  segmentId: string,
+  timelineTime: number
+): { edl: VideoEdl; leftId: string; rightId: string } | null {
+  const blocks = buildTimelineSegments(edl);
+  const target = blocks.find((b) => b.segment.id === segmentId);
+  if (!target) {
+    return null;
+  }
+
+  if (
+    timelineTime <= target.timelineStart + 0.1 ||
+    timelineTime >= target.timelineEnd - 0.1
+  ) {
+    return null;
+  }
+
+  const splitSource =
+    Math.round((target.segment.sourceStart + (timelineTime - target.timelineStart)) * 100) / 100;
+  if (
+    splitSource <= target.segment.sourceStart + 0.05 ||
+    splitSource >= target.segment.sourceEnd - 0.05
+  ) {
+    return null;
+  }
+
+  let maxNum = 0;
+  const existingIds = new Set<string>();
+  for (const seg of edl.segments) {
+    existingIds.add(seg.id);
+    const match = /^seg_(\d+)$/.exec(seg.id);
+    if (match) {
+      const parsed = Number.parseInt(match[1], 10);
+      if (Number.isFinite(parsed) && parsed > maxNum) {
+        maxNum = parsed;
+      }
+    }
+  }
+
+  let rightId = `seg_${String(maxNum + 1).padStart(2, "0")}`;
+  while (existingIds.has(rightId)) {
+    maxNum += 1;
+    rightId = `seg_${String(maxNum + 1).padStart(2, "0")}`;
+  }
+
+  const baseLabel = target.segment.label?.trim();
+  const leftSeg: VideoEdlSegment = {
+    ...target.segment,
+    sourceEnd: splitSource,
+    label: baseLabel ? `${baseLabel} (1)` : target.segment.label,
+  };
+  const rightSeg: VideoEdlSegment = {
+    ...target.segment,
+    id: rightId,
+    sourceStart: splitSource,
+    label: baseLabel ? `${baseLabel} (2)` : target.segment.label,
+  };
+
+  const nextSegments = [...edl.segments];
+  nextSegments.splice(target.index, 1, leftSeg, rightSeg);
+
+  return {
+    edl: {
+      ...edl,
+      segments: nextSegments,
+    },
+    leftId: leftSeg.id,
+    rightId: rightSeg.id,
+  };
+}
+
+export function updateSegmentInEdl(
+  edl: VideoEdl,
+  segmentId: string,
+  patch: Partial<Pick<VideoEdlSegment, "sourceStart" | "sourceEnd" | "framingMode">>,
+  clipDurationSeconds?: number | null
+): VideoEdl {
+  const roundTenths = (value: number) => Math.round(value * 10) / 10;
+  const hasMax = typeof clipDurationSeconds === "number" && Number.isFinite(clipDurationSeconds) && clipDurationSeconds > 0;
+  const maxDuration = hasMax ? clipDurationSeconds! : Number.POSITIVE_INFINITY;
+
+  const nextSegments = edl.segments.map((seg) => {
+    if (seg.id !== segmentId) {
+      return seg;
+    }
+
+    const rawStart = patch.sourceStart ?? seg.sourceStart;
+    const rawEnd = patch.sourceEnd ?? seg.sourceEnd;
+
+    const minDur = hasMax ? Math.min(0.1, maxDuration) : 0.1;
+    const maxStart = hasMax ? Math.max(0, maxDuration - minDur) : Number.POSITIVE_INFINITY;
+    const clampedStart = roundTenths(Math.max(0, Math.min(rawStart, maxStart)));
+    const clampedEnd = roundTenths(Math.max(clampedStart + minDur, Math.min(rawEnd, maxDuration)));
+
+    return {
+      ...seg,
+      sourceStart: clampedStart,
+      sourceEnd: clampedEnd,
+      framingMode: patch.framingMode !== undefined ? patch.framingMode : seg.framingMode,
+    };
+  });
+
+  const nextDuration = nextSegments.reduce((acc, s) => acc + Math.max(0, s.sourceEnd - s.sourceStart), 0);
+  const clampedOverlays = edl.overlays
+    .filter((o) => o.timelineStart < nextDuration - 0.1)
+    .map((o) => ({
+      ...o,
+      timelineEnd: Math.min(o.timelineEnd, nextDuration),
+    }));
+  const clampedTextOverlays = (edl.textOverlays ?? [])
+    .filter((t) => t.timelineStart < nextDuration - 0.1)
+    .map((t) => ({
+      ...t,
+      timelineEnd: Math.min(t.timelineEnd, nextDuration),
+    }));
+
+  return {
+    ...edl,
+    segments: nextSegments,
+    overlays: clampedOverlays,
+    textOverlays: clampedTextOverlays,
+  };
+}
+
+export interface TimelineTextOverlayBlock {
+  overlay: VideoEdlTextOverlay;
+  lane: number;
+  start: number;
+  end: number;
+  duration: number;
+}
+
+export function layoutTextOverlayLanes(
+  textOverlays?: VideoEdlTextOverlay[] | null,
+  totalDuration?: number
+): { blocks: TimelineTextOverlayBlock[]; laneCount: number } {
+  if (!textOverlays || textOverlays.length === 0) {
+    return { blocks: [], laneCount: 0 };
+  }
+
+  const hasBound = typeof totalDuration === "number" && Number.isFinite(totalDuration) && totalDuration > 0;
+  const maxDur = hasBound ? totalDuration! : Number.POSITIVE_INFINITY;
+
+  const normalized = textOverlays
+    .map((overlay) => {
+      const start = Math.max(0, Math.min(overlay.timelineStart, maxDur));
+      const end = Math.max(start, Math.min(overlay.timelineEnd, maxDur));
+      return {
+        overlay,
+        start,
+        end,
+        duration: Math.max(0, end - start),
+      };
+    })
+    .sort((a, b) => {
+      if (Math.abs(a.start - b.start) > 0.0001) {
+        return a.start - b.start;
+      }
+      return b.duration - a.duration;
+    });
+
+  const laneEnds: number[] = [];
+  const blocks: TimelineTextOverlayBlock[] = [];
+
+  for (const item of normalized) {
+    let assignedLane = -1;
+    for (let i = 0; i < laneEnds.length; i++) {
+      if (laneEnds[i] <= item.start + 0.001) {
+        assignedLane = i;
+        laneEnds[i] = item.end;
+        break;
+      }
+    }
+
+    if (assignedLane === -1) {
+      assignedLane = laneEnds.length;
+      laneEnds.push(item.end);
+    }
+
+    blocks.push({
+      overlay: item.overlay,
+      lane: assignedLane,
+      start: item.start,
+      end: item.end,
+      duration: item.duration,
+    });
+  }
+
+  return { blocks, laneCount: laneEnds.length };
+}
+
+export function addTextOverlayToEdl(
+  edl: VideoEdl,
+  startSeconds: number,
+  preset: TextOverlayPreset = "callout"
+): { edl: VideoEdl; added: VideoEdlTextOverlay } {
+  const existing = edl.textOverlays ?? [];
+  let maxNum = 0;
+  for (const item of existing) {
+    if (item.id.startsWith("txt_")) {
+      const parsed = Number.parseInt(item.id.slice(4), 10);
+      if (Number.isFinite(parsed) && parsed > maxNum) {
+        maxNum = parsed;
+      }
+    }
+  }
+  const id = `txt_${String(maxNum + 1).padStart(2, "0")}`;
+
+  const editedDuration = getEditedDuration(edl);
+  const roundTenths = (v: number) => Math.round(v * 10) / 10;
+  const maxDuration = editedDuration > 0 ? editedDuration : 3.0;
+  const clampedStart = roundTenths(Math.max(0, Math.min(startSeconds, Math.max(0, maxDuration - 0.5))));
+  const clampedEnd = roundTenths(Math.min(maxDuration, Math.max(clampedStart + 0.5, clampedStart + 3.0)));
+
+  const defaultPosition =
+    preset === "lower_third" ? "bottom" : preset === "badge" ? "top_right" : preset === "title" ? "center" : "top";
+
+  const added: VideoEdlTextOverlay = {
+    id,
+    text: "Key Takeaway",
+    subtitle: null,
+    timelineStart: clampedStart,
+    timelineEnd: clampedEnd,
+    preset,
+    position: defaultPosition,
+    fontScale: 1.0,
+    color: "#FFFFFF",
+    backgroundColor: preset === "title" ? "transparent" : "#09090B",
+    backgroundOpacity: preset === "title" ? 0 : 0.78,
+    transition: "fade",
+    transitionDurationMs: 250,
+  };
+
+  return {
+    edl: {
+      ...edl,
+      textOverlays: [...existing, added],
+    },
+    added,
+  };
+}
+
+export function updateTextOverlayInEdl(
+  edl: VideoEdl,
+  textOverlayId: string,
+  patch: Partial<Omit<VideoEdlTextOverlay, "id">>
+): VideoEdl {
+  const editedDuration = getEditedDuration(edl);
+  const hasDurationLimit = editedDuration > 0;
+  const roundTenths = (value: number) => Math.round(value * 10) / 10;
+
+  return {
+    ...edl,
+    textOverlays: (edl.textOverlays ?? []).map((item) => {
+      if (item.id !== textOverlayId) {
+        return item;
+      }
+
+      const rawStart = patch.timelineStart ?? item.timelineStart;
+      const rawEnd = patch.timelineEnd ?? item.timelineEnd;
+      const minDuration = hasDurationLimit ? Math.min(0.2, editedDuration) : 0.2;
+      const maxStart = hasDurationLimit ? Math.max(0, editedDuration - minDuration) : Number.POSITIVE_INFINITY;
+      const clampedStart = roundTenths(Math.max(0, Math.min(rawStart, maxStart)));
+      const maxEnd = hasDurationLimit ? editedDuration : Number.POSITIVE_INFINITY;
+      const minEnd = clampedStart + minDuration;
+      const clampedEnd = roundTenths(Math.max(minEnd, Math.min(rawEnd, maxEnd)));
+
+      return {
+        ...item,
+        ...patch,
+        timelineStart: clampedStart,
+        timelineEnd: clampedEnd,
+      };
+    }),
+  };
+}
+
+export function removeTextOverlayFromEdl(edl: VideoEdl, textOverlayId: string): VideoEdl {
+  return {
+    ...edl,
+    textOverlays: (edl.textOverlays ?? []).filter((t) => t.id !== textOverlayId),
+  };
+}
+
+export function updateCaptionsInEdl(
+  edl: VideoEdl,
+  patch: Partial<VideoEdlCaptionSettings>
+): VideoEdl {
+  const current = edl.captions ?? DEFAULT_CAPTION_SETTINGS;
+  return {
+    ...edl,
+    captions: {
+      ...current,
+      ...patch,
+      cueOverrides: patch.cueOverrides ?? current.cueOverrides ?? [],
+    },
+  };
+}
+
+export function setCaptionCueOverrideInEdl(
+  edl: VideoEdl,
+  index: number,
+  overridePatch: { text?: string | null; hidden?: boolean } | null
+): VideoEdl {
+  const current = edl.captions ?? DEFAULT_CAPTION_SETTINGS;
+  const nextOverrides = (current.cueOverrides ?? []).filter((o) => o.index !== index);
+
+  if (overridePatch && ((overridePatch.text && overridePatch.text.trim()) || overridePatch.hidden)) {
+    nextOverrides.push({
+      index,
+      text: overridePatch.text?.trim() ? overridePatch.text.trim() : null,
+      hidden: Boolean(overridePatch.hidden),
+    });
+    nextOverrides.sort((a, b) => a.index - b.index);
+  }
+
+  return {
+    ...edl,
+    captions: {
+      ...current,
+      cueOverrides: nextOverrides,
+    },
   };
 }

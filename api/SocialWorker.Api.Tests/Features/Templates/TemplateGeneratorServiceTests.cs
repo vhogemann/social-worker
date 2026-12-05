@@ -116,6 +116,9 @@ public sealed class TemplateGeneratorServiceTests
         public Task<byte[]> RenderDiagramAsync(DiagramRenderRequest request, CancellationToken ct = default)
             => Task.FromResult(new byte[] { 1, 2, 3, 4 });
 
+        public Task<byte[]> RenderLinkCardAsync(SocialWorker.VisualClients.LinkPreviews.Models.LinkCardRenderRequest request, CancellationToken ct = default)
+            => Task.FromResult(new byte[] { 1, 2, 3, 4 });
+
         public Task<bool> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult(true);
     }
 

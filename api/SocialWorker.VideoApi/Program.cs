@@ -78,6 +78,7 @@ builder.Services.AddImageEngineClient(builder.Configuration);
 builder.Services.AddChartDatasources();
 builder.Services.AddOpenRouterImageClient();
 builder.Services.AddWebSearch(builder.Configuration);
+builder.Services.AddLinkPreviewFetcher();
 builder.Services.AddSingleton<CodeImageRenderer>();
 builder.Services.AddHttpClient("VideoImageImport", client =>
 {
@@ -92,6 +93,7 @@ builder.Services.AddHttpClient<ILlmProviderAdapter, OpenAiProviderAdapter>(clien
 
 builder.Services.AddSingleton<ISignedMediaUrlService, SignedMediaUrlService>();
 builder.Services.AddSingleton<IVideoBaselineEdlBuilder, VideoBaselineEdlBuilder>();
+builder.Services.AddSingleton<IVideoCaptionBuilder, VideoCaptionBuilder>();
 builder.Services.AddSingleton<IVideoEdlValidator, VideoEdlValidator>();
 builder.Services.AddScoped<IVideoUploadService, VideoUploadService>();
 builder.Services.AddScoped<IVideoPackageBuilder, VideoPackageBuilder>();
@@ -118,6 +120,9 @@ builder.Services.AddScoped<IAgentTool, ViewVideoAssetTool>();
 builder.Services.AddScoped<IAgentTool, DeleteVideoAssetTool>();
 builder.Services.AddScoped<IAgentTool, ListVideoRevisionsTool>();
 builder.Services.AddScoped<IAgentTool, RestoreVideoRevisionTool>();
+builder.Services.AddScoped<IAgentTool, ConfigureCaptionsTool>();
+builder.Services.AddScoped<IAgentTool, ManageTextOverlaysTool>();
+builder.Services.AddScoped<IAgentTool, RenderVideoLinkCardTool>();
 builder.Services.AddScoped<IVideoAgentService, VideoAgentService>();
 builder.Services.AddHostedService<UploadStaleSessionCleanupService>();
 

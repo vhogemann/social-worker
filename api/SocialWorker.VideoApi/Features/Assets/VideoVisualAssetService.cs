@@ -16,6 +16,8 @@ using SocialWorker.VisualClients.Charts.Models;
 using SocialWorker.VisualClients.CodeImages;
 using SocialWorker.VisualClients.Diagrams.Models;
 using SocialWorker.VisualClients.ImageEngine;
+using SocialWorker.VisualClients.LinkPreviews.Models;
+using SocialWorker.VisualClients.LinkPreviews.Services;
 using SocialWorker.VisualClients.OpenRouter;
 
 namespace SocialWorker.VideoApi.Features.Assets;
@@ -59,10 +61,26 @@ public interface IVideoVisualAssetService
         ImportVideoImageRequest request,
         CancellationToken ct = default);
 
+    Task<VisualAssetOperationResult> UploadImageAsync(
+        Guid userId,
+        Guid projectId,
+        UploadVideoImageCommand command,
+        CancellationToken ct = default);
+
     Task<VisualAssetOperationResult> RenderCodeBlockAsync(
         Guid userId,
         Guid projectId,
         RenderVideoCodeBlockRequest request,
+        CancellationToken ct = default);
+
+    Task<VideoOperationResult<LinkMetadataPreviewDto>> PreviewLinkMetadataAsync(
+        string url,
+        CancellationToken ct = default);
+
+    Task<VisualAssetOperationResult> RenderLinkCardAsync(
+        Guid userId,
+        Guid projectId,
+        RenderVideoLinkCardRequest request,
         CancellationToken ct = default);
 
     Task<VideoOperationResult<VideoAssetInspectionResult>> InspectAssetAsync(
@@ -92,6 +110,7 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
     private readonly IVideoLlmCredentialsResolver _credentialsResolver;
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly CodeImageRenderer _codeRenderer;
+    private readonly ILinkPreviewMetadataFetcher? _linkPreviewFetcher;
     private readonly VideoStudioOptions _studioOptions;
     private readonly ILogger<VideoVisualAssetService> _logger;
 
@@ -105,7 +124,8 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
         IHttpClientFactory httpClientFactory,
         CodeImageRenderer codeRenderer,
         IOptions<VideoStudioOptions> studioOptions,
-        ILogger<VideoVisualAssetService> logger)
+        ILogger<VideoVisualAssetService> logger,
+        ILinkPreviewMetadataFetcher? linkPreviewFetcher = null)
     {
         _db = db;
         _imageEngine = imageEngine;
@@ -117,6 +137,7 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
         _codeRenderer = codeRenderer;
         _studioOptions = studioOptions.Value;
         _logger = logger;
+        _linkPreviewFetcher = linkPreviewFetcher;
     }
 
     public IReadOnlyList<DatasourceDescriptor> ListChartDatasources()
@@ -569,6 +590,83 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
         }
     }
 
+    public async Task<VisualAssetOperationResult> UploadImageAsync(
+        Guid userId,
+        Guid projectId,
+        UploadVideoImageCommand command,
+        CancellationToken ct = default)
+    {
+        if (command.Length <= 0)
+        {
+            return VisualAssetOperationResult.Fail("Image file is empty.");
+        }
+
+        if (command.Length > MaxImportedImageBytes)
+        {
+            return VisualAssetOperationResult.Fail("Image exceeds the 20 MB upload limit.");
+        }
+
+        var mimeType = ResolveUploadImageMimeType(command.ContentType, command.FileName);
+        if (mimeType is null)
+        {
+            return VisualAssetOperationResult.Fail($"Unsupported image type '{command.ContentType}'. Use PNG, JPEG, WebP, or GIF.");
+        }
+
+        var project = await _db.VideoProjects
+            .FirstOrDefaultAsync(p => p.Id == projectId && p.UserId == userId, ct);
+
+        if (project is null)
+        {
+            return VisualAssetOperationResult.NotFound("Video project not found.");
+        }
+
+        var rawBytes = await ReadCappedBytesAsync(command.Content, MaxImportedImageBytes, ct);
+        if (rawBytes is null)
+        {
+            return VisualAssetOperationResult.Fail("Image exceeds the 20 MB upload limit.");
+        }
+
+        if (rawBytes.Length == 0)
+        {
+            return VisualAssetOperationResult.Fail("Image file is empty.");
+        }
+
+        try
+        {
+            await using var ms = new MemoryStream(rawBytes);
+            var targetAspect = ResolveAspectRatio(null, project.AspectRatio);
+            var transformed = await _imageEngine.ResizeImageAsync(ms, mimeType, maxDimension: 1920, ct);
+
+            var fallbackTitle = Path.GetFileNameWithoutExtension(command.FileName);
+            var assetTitle = string.IsNullOrWhiteSpace(command.Title)
+                ? (string.IsNullOrWhiteSpace(fallbackTitle) ? "Uploaded Image" : TruncateTitle(fallbackTitle))
+                : TruncateTitle(command.Title);
+
+            var specJson = JsonSerializer.Serialize(new
+            {
+                Source = "upload",
+                command.FileName,
+                MimeType = mimeType
+            });
+
+            return await SaveVisualAssetAsync(
+                project,
+                VideoVisualAssetKind.UploadedImage,
+                assetTitle,
+                transformed.Data,
+                specJson,
+                targetAspect,
+                ct,
+                transformed.Width,
+                transformed.Height);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "Failed uploading image {FileName} for video project {ProjectId}.", command.FileName, projectId);
+            return VisualAssetOperationResult.Fail($"Image upload failed: {ex.Message}");
+        }
+    }
+
     public async Task<VisualAssetOperationResult> RenderCodeBlockAsync(
         Guid userId,
         Guid projectId,
@@ -622,6 +720,155 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
         {
             _logger.LogError(ex, "Failed rendering code block asset for video project {ProjectId}.", projectId);
             return VisualAssetOperationResult.Fail($"Code block rendering failed: {ex.Message}");
+        }
+    }
+
+    public async Task<VideoOperationResult<LinkMetadataPreviewDto>> PreviewLinkMetadataAsync(
+        string url,
+        CancellationToken ct = default)
+    {
+        if (!LinkPreviewMetadataFetcher.TryValidatePublicHttpUrl(url, out _, out var validationError))
+        {
+            return VideoOperationResult<LinkMetadataPreviewDto>.Fail(validationError ?? "Invalid URL.");
+        }
+
+        if (_linkPreviewFetcher is null)
+        {
+            return VideoOperationResult<LinkMetadataPreviewDto>.Fail("Link preview metadata fetcher is not configured.");
+        }
+
+        var fetch = await _linkPreviewFetcher.FetchAsync(url, includeImages: false, ct: ct);
+        return VideoOperationResult<LinkMetadataPreviewDto>.Ok(new LinkMetadataPreviewDto(
+            fetch.Metadata.Url,
+            fetch.Metadata.Domain,
+            fetch.Metadata.SiteName,
+            fetch.Metadata.Title,
+            fetch.Metadata.Description,
+            fetch.Metadata.ImageUrl,
+            fetch.Metadata.PublishedDate,
+            fetch.IsSuccess,
+            fetch.Warning));
+    }
+
+    public async Task<VisualAssetOperationResult> RenderLinkCardAsync(
+        Guid userId,
+        Guid projectId,
+        RenderVideoLinkCardRequest request,
+        CancellationToken ct = default)
+    {
+        if (!LinkPreviewMetadataFetcher.TryValidatePublicHttpUrl(request.Url, out var parsedUri, out var validationError))
+        {
+            return VisualAssetOperationResult.Fail(validationError ?? "URL must be a valid public http:// or https:// address.");
+        }
+
+        if (_linkPreviewFetcher is null)
+        {
+            return VisualAssetOperationResult.Fail("Link preview metadata fetcher is not configured.");
+        }
+
+        var project = await _db.VideoProjects
+            .FirstOrDefaultAsync(p => p.Id == projectId && p.UserId == userId, ct);
+
+        if (project is null)
+        {
+            return VisualAssetOperationResult.NotFound("Video project not found.");
+        }
+
+        var normalizedLayout = string.Equals(request.Layout?.Trim(), "compact", StringComparison.OrdinalIgnoreCase)
+            ? "compact"
+            : "large";
+        var normalizedTheme = string.Equals(request.Theme?.Trim(), "light", StringComparison.OrdinalIgnoreCase)
+            ? "light"
+            : "dark";
+
+        var fetch = await _linkPreviewFetcher.FetchAsync(
+            request.Url,
+            includeImages: true,
+            overrideImageUrl: request.ImageUrl,
+            ct: ct);
+
+        var headline = string.IsNullOrWhiteSpace(request.Headline)
+            ? fetch.Metadata.Title
+            : request.Headline.Trim();
+
+        if (string.IsNullOrWhiteSpace(headline))
+        {
+            var reason = string.IsNullOrWhiteSpace(fetch.Warning)
+                ? "Page did not expose an Open Graph title or <title>."
+                : fetch.Warning;
+            return VisualAssetOperationResult.Fail(
+                $"Could not extract headline from URL ({reason}) Retry with an explicit 'headline' (and optional 'excerpt', 'siteName', 'imageUrl').");
+        }
+
+        var excerpt = string.IsNullOrWhiteSpace(request.Excerpt)
+            ? fetch.Metadata.Description
+            : request.Excerpt.Trim();
+        var siteName = string.IsNullOrWhiteSpace(request.SiteName)
+            ? fetch.Metadata.SiteName
+            : request.SiteName.Trim();
+        var publishedDate = string.IsNullOrWhiteSpace(request.PublishedDate)
+            ? fetch.Metadata.PublishedDate
+            : request.PublishedDate.Trim();
+        var domain = !string.IsNullOrWhiteSpace(fetch.Metadata.Domain)
+            ? fetch.Metadata.Domain
+            : (parsedUri.Host.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? parsedUri.Host[4..] : parsedUri.Host);
+
+        try
+        {
+            var renderReq = new LinkCardRenderRequest
+            {
+                Url = fetch.Metadata.Url,
+                Domain = domain,
+                SiteName = siteName,
+                Headline = headline.Length > 240 ? headline[..240] : headline,
+                Excerpt = excerpt is { Length: > 400 } ? excerpt[..400] : excerpt,
+                HighlightQuote = string.IsNullOrWhiteSpace(request.HighlightQuote)
+                    ? null
+                    : (request.HighlightQuote.Trim().Length > 260 ? request.HighlightQuote.Trim()[..260] : request.HighlightQuote.Trim()),
+                Badge = string.IsNullOrWhiteSpace(request.Badge)
+                    ? null
+                    : (request.Badge.Trim().Length > 32 ? request.Badge.Trim()[..32] : request.Badge.Trim()),
+                PublishedDate = publishedDate,
+                Layout = normalizedLayout,
+                Theme = normalizedTheme,
+                ThumbnailBase64 = fetch.Metadata.ThumbnailBase64,
+                FaviconBase64 = fetch.Metadata.FaviconBase64
+            };
+
+            var pngBytes = await _imageEngine.RenderLinkCardAsync(renderReq, ct);
+            var assetTitle = string.IsNullOrWhiteSpace(request.Title)
+                ? TruncateTitle(headline)
+                : TruncateTitle(request.Title);
+
+            var specJson = JsonSerializer.Serialize(new
+            {
+                request.Url,
+                Domain = domain,
+                SiteName = siteName,
+                Headline = renderReq.Headline,
+                Excerpt = renderReq.Excerpt,
+                renderReq.HighlightQuote,
+                renderReq.Badge,
+                PublishedDate = publishedDate,
+                Layout = normalizedLayout,
+                Theme = normalizedTheme,
+                HasThumbnail = !string.IsNullOrEmpty(fetch.Metadata.ThumbnailBase64)
+            });
+
+            var aspect = ResolveAspectRatio(null, project.AspectRatio);
+            return await SaveVisualAssetAsync(
+                project,
+                VideoVisualAssetKind.LinkCard,
+                assetTitle,
+                pngBytes,
+                specJson,
+                aspect,
+                ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "Failed rendering link preview card for video project {ProjectId}.", projectId);
+            return VisualAssetOperationResult.Fail($"Link card rendering failed: {ex.Message}");
         }
     }
 
@@ -729,6 +976,11 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
     private static async Task<byte[]?> ReadCappedBytesAsync(HttpContent content, int maxBytes, CancellationToken ct)
     {
         await using var stream = await content.ReadAsStreamAsync(ct);
+        return await ReadCappedBytesAsync(stream, maxBytes, ct);
+    }
+
+    private static async Task<byte[]?> ReadCappedBytesAsync(Stream stream, int maxBytes, CancellationToken ct)
+    {
         await using var ms = new MemoryStream();
         var buffer = new byte[16384];
         var total = 0;
@@ -751,6 +1003,32 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
         }
 
         return ms.ToArray();
+    }
+
+    private static string? ResolveUploadImageMimeType(string? contentType, string? fileName)
+    {
+        var normalized = contentType?.Trim().Split(';', 2)[0].Trim();
+        if (!string.IsNullOrWhiteSpace(normalized)
+            && !string.Equals(normalized, "application/octet-stream", StringComparison.OrdinalIgnoreCase))
+        {
+            if (string.Equals(normalized, "image/svg+xml", StringComparison.OrdinalIgnoreCase)
+                || !normalized.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            return normalized;
+        }
+
+        var ext = Path.GetExtension(fileName ?? string.Empty).ToLowerInvariant();
+        return ext switch
+        {
+            ".png" => "image/png",
+            ".jpg" or ".jpeg" => "image/jpeg",
+            ".webp" => "image/webp",
+            ".gif" => "image/gif",
+            _ => null
+        };
     }
 
     private static string DeriveTitleFromUri(Uri uri)

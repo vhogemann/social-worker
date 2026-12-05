@@ -27,18 +27,21 @@ public sealed class GetVideoStateTool : AgentToolBase<GetVideoStateArgs, object>
     private readonly VideoStudioDbContext _db;
     private readonly IVideoPackageBuilder _packageBuilder;
     private readonly IVideoBaselineEdlBuilder _edlBuilder;
+    private readonly IVideoCaptionBuilder _captionBuilder;
     private readonly ISignedMediaUrlService _signedUrlService;
 
     public GetVideoStateTool(
         VideoStudioDbContext db,
         IVideoPackageBuilder packageBuilder,
         IVideoBaselineEdlBuilder edlBuilder,
-        ISignedMediaUrlService signedUrlService)
+        ISignedMediaUrlService signedUrlService,
+        IVideoCaptionBuilder? captionBuilder = null)
     {
         _db = db;
         _packageBuilder = packageBuilder;
         _edlBuilder = edlBuilder;
         _signedUrlService = signedUrlService;
+        _captionBuilder = captionBuilder ?? new VideoCaptionBuilder();
     }
 
     public override string Name => "get_video_state";
@@ -65,9 +68,15 @@ public sealed class GetVideoStateTool : AgentToolBase<GetVideoStateArgs, object>
         var retakes = _edlBuilder.DetectRetakeClusters(transcript);
 
         var sourceClips = new List<object>();
+        var clipTranscripts = new Dictionary<Guid, TranscriptDocumentDto>();
         foreach (var clip in project.SourceClips.OrderBy(c => c.ClipIndex))
         {
             var clipTranscript = await _packageBuilder.LoadTranscriptByPathAsync(clip.TranscriptPath, context.CancellationToken);
+            if (clipTranscript is not null)
+            {
+                clipTranscripts[clip.Id] = clipTranscript;
+            }
+
             var clipRetakes = _edlBuilder.DetectRetakeClusters(clipTranscript);
             sourceClips.Add(new
             {
@@ -84,6 +93,14 @@ public sealed class GetVideoStateTool : AgentToolBase<GetVideoStateArgs, object>
                     : null
             });
         }
+
+        var defaultClipId = project.SourceClips
+            .OrderBy(c => c.ClipIndex)
+            .Select(c => (Guid?)c.Id)
+            .FirstOrDefault();
+        var captionCues = edl is not null && (clipTranscripts.Count > 0 || transcript is not null)
+            ? _captionBuilder.BuildCaptionCues(edl, clipTranscripts, defaultClipId, transcript)
+            : [];
 
         var estimatedDuration = edl?.Segments.Sum(s => Math.Max(0, s.SourceEnd - s.SourceStart)) ?? 0;
         var (canvasW, canvasH) = VideoOverlayLayoutGuide.GetCanvasDimensions(project.AspectRatio);
@@ -129,6 +146,10 @@ public sealed class GetVideoStateTool : AgentToolBase<GetVideoStateArgs, object>
                 })
                 .ToList(),
             pendingQuestions = project.GetQuestionBatches().Where(b => !b.IsAnswered).ToList(),
+            captionCueCount = captionCues.Count,
+            captionCues = args.IncludeTranscriptSegments
+                ? captionCues.Select(c => new { c.Index, c.Start, c.End, c.Text, c.IsOverridden, c.IsHidden }).ToList()
+                : null,
             transcriptSegments = args.IncludeTranscriptSegments
                 ? transcript?.Segments.Select(s => new { s.Id, s.Start, s.End, s.Text }).ToList()
                 : null

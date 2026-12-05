@@ -133,4 +133,77 @@ public class VideoEdlValidatorTests
         Assert.Contains(invalidResult.Errors, e => e.Contains("exceeds clip"));
         Assert.Contains(invalidResult.Errors, e => e.Contains("framingMode"));
     }
+
+    [Fact]
+    public void Validate_ValidatesTextOverlaysAndCaptionsSettings()
+    {
+        var validEdl = new VideoEdl
+        {
+            Segments = [new VideoEdlSegment { Id = "seg_01", SourceStart = 0.0, SourceEnd = 10.0 }],
+            TextOverlays =
+            [
+                new VideoEdlTextOverlay
+                {
+                    Id = "txt_01",
+                    Text = "Key Takeaway",
+                    Subtitle = "Benchmarks Q4",
+                    TimelineStart = 1.0,
+                    TimelineEnd = 4.0,
+                    Preset = "callout",
+                    Position = "top",
+                    FontScale = 1.2,
+                    Color = "#FFFFFF",
+                    BackgroundColor = "#09090B",
+                    BackgroundOpacity = 0.8
+                }
+            ],
+            Captions = new VideoEdlCaptionSettings
+            {
+                Enabled = true,
+                Style = "word_highlight",
+                Position = "bottom",
+                MaxWordsPerCue = 4,
+                FontScale = 1.1,
+                PrimaryColor = "#FFFFFF",
+                HighlightColor = "#FACC15",
+                CueOverrides = [new VideoEdlCaptionCueOverride { Index = 0, Text = "Fixed word" }]
+            }
+        };
+
+        Assert.True(_validator.Validate(validEdl, 12.0).IsValid);
+
+        var invalidEdl = new VideoEdl
+        {
+            Segments = [new VideoEdlSegment { Id = "seg_01", SourceStart = 0.0, SourceEnd = 5.0 }],
+            TextOverlays =
+            [
+                new VideoEdlTextOverlay
+                {
+                    Id = "txt_bad",
+                    Text = "",
+                    TimelineStart = 1.0,
+                    TimelineEnd = 7.0,
+                    Preset = "neon_banner",
+                    Position = "diagonal",
+                    Color = "red"
+                }
+            ],
+            Captions = new VideoEdlCaptionSettings
+            {
+                Enabled = true,
+                Style = "karaoke_3d",
+                MaxWordsPerCue = 25,
+                PrimaryColor = "white"
+            }
+        };
+
+        var invalidRes = _validator.Validate(invalidEdl, 6.0);
+        Assert.False(invalidRes.IsValid);
+        Assert.Contains(invalidRes.Errors, e => e.Contains("must have non-empty text"));
+        Assert.Contains(invalidRes.Errors, e => e.Contains("invalid preset"));
+        Assert.Contains(invalidRes.Errors, e => e.Contains("invalid position"));
+        Assert.Contains(invalidRes.Errors, e => e.Contains("exceeds edited timeline duration"));
+        Assert.Contains(invalidRes.Errors, e => e.Contains("Invalid captions style"));
+        Assert.Contains(invalidRes.Errors, e => e.Contains("maxWordsPerCue"));
+    }
 }

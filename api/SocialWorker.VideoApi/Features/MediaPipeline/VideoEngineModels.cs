@@ -38,7 +38,8 @@ public sealed record VideoEngineRenderRequest(
     [property: JsonPropertyName("edl")] VideoEdl Edl,
     [property: JsonPropertyName("jobId")] string? JobId = null,
     [property: JsonPropertyName("encoderOverride")] string? EncoderOverride = null,
-    [property: JsonPropertyName("sourceClips")] Dictionary<string, string>? SourceClips = null);
+    [property: JsonPropertyName("sourceClips")] Dictionary<string, string>? SourceClips = null,
+    [property: JsonPropertyName("captionCues")] List<VideoCaptionCueDto>? CaptionCues = null);
 
 public sealed record VideoEngineRenderStartResponse(
     [property: JsonPropertyName("jobId")] string JobId,

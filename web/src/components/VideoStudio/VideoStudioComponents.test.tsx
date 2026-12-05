@@ -1,13 +1,17 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { AgentQuestionCards } from "./AgentQuestionCards";
+import { AddLinkCardDialog } from "./AddLinkCardDialog";
+import { CaptionsPanel } from "./CaptionsPanel";
 import { EdlPreviewPlayer } from "./EdlPreviewPlayer";
 import { EdlTimeline } from "./EdlTimeline";
+import { ProjectSettingsDialog } from "./ProjectSettingsDialog";
 import { TranscriptPanel } from "./TranscriptPanel";
 import { VideoCapturePage } from "./VideoCapturePage";
 import { VideoProjectsPage } from "./VideoProjectsPage";
+import { VideoStudioPage } from "./VideoStudioPage";
 import { WorkflowSourcesSelector } from "../WorkflowsPanel/WorkflowSourcesSelector";
 import * as videosApi from "../../api/videos";
 
@@ -544,5 +548,626 @@ describe("Video Studio UI Components", () => {
     fireEvent.click(screen.getByLabelText("Remove part1.mp4"));
     expect(screen.queryByText("Clip 1: part1.mp4")).not.toBeInTheDocument();
     expect(screen.getByText("Clip 1: part2.mov")).toBeInTheDocument();
+  });
+
+  it("renders burned-in caption preview and text overlay in EdlPreviewPlayer", () => {
+    const edl: videosApi.VideoEdl = {
+      schemaVersion: 1,
+      aspectRatio: "9:16",
+      framingMode: "crop",
+      audio: { normalizeLoudness: true, targetLufs: -14, crossfadeMs: 25 },
+      jumpCutSmoothing: { enabled: true, alternatingZoomFactor: 1.04 },
+      segments: [{ id: "seg_01", sourceStart: 0, sourceEnd: 5 }],
+      overlays: [],
+      textOverlays: [
+        {
+          id: "txt_01",
+          text: "Linux Boot Test",
+          subtitle: "MacBook Air",
+          timelineStart: 0,
+          timelineEnd: 3,
+          preset: "callout",
+          position: "top",
+          fontScale: 1,
+          color: "#FFFFFF",
+          backgroundColor: "#09090B",
+          backgroundOpacity: 0.8,
+          transition: "none",
+          transitionDurationMs: 0,
+        },
+      ],
+      captions: {
+        enabled: true,
+        style: "word_highlight",
+        position: "bottom",
+        maxWordsPerCue: 4,
+        fontScale: 1,
+        uppercase: false,
+        primaryColor: "#FFFFFF",
+        highlightColor: "#FACC15",
+        cueOverrides: [],
+      },
+    };
+
+    render(
+      <EdlPreviewPlayer
+        signedProxyUrl="https://example.test/proxy.mp4"
+        edl={edl}
+        visualAssets={[]}
+        targetDurationSeconds={60}
+        transcript={{
+          transcript: "Booting fast now.",
+          segments: [
+            {
+              id: 0,
+              start: 0,
+              end: 2,
+              text: "Booting fast now.",
+              words: [
+                { word: "Booting", start: 0, end: 0.6, probability: 0.99 },
+                { word: "fast", start: 0.7, end: 1.2, probability: 0.99 },
+                { word: "now.", start: 1.3, end: 1.9, probability: 0.99 },
+              ],
+            },
+          ],
+        }}
+      />
+    );
+
+    expect(screen.getByTestId("preview-text-overlay-txt_01")).toHaveTextContent("Linux Boot Test");
+    expect(screen.getByTestId("preview-caption")).toHaveTextContent("Bootingfastnow.");
+  });
+
+  it("allows adding, editing, and removing a text overlay in EdlTimeline", () => {
+    const onChangeEdl = vi.fn();
+    const baseEdl: videosApi.VideoEdl = {
+      schemaVersion: 1,
+      aspectRatio: "16:9",
+      framingMode: "crop",
+      audio: { normalizeLoudness: true, targetLufs: -14, crossfadeMs: 25 },
+      jumpCutSmoothing: { enabled: true, alternatingZoomFactor: 1.04 },
+      segments: [{ id: "seg_01", sourceStart: 0, sourceEnd: 10, label: "Main" }],
+      overlays: [],
+      textOverlays: [],
+    };
+
+    const { rerender } = render(
+      <EdlTimeline
+        edl={baseEdl}
+        visualAssets={[]}
+        waveformPeaks={[]}
+        sourceDurationSeconds={10}
+        currentTime={2}
+        dirty={false}
+        saving={false}
+        onSeekTimeline={vi.fn()}
+        onChangeEdl={onChangeEdl}
+        onSaveEdl={vi.fn().mockResolvedValue(undefined)}
+        onDiscardEdl={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId("timeline-add-text-btn"));
+    expect(onChangeEdl).toHaveBeenCalledWith(
+      expect.objectContaining({
+        textOverlays: [expect.objectContaining({ id: "txt_01", text: "Key Takeaway" })],
+      })
+    );
+
+    const withTextEdl = onChangeEdl.mock.calls[0][0] as videosApi.VideoEdl;
+    rerender(
+      <EdlTimeline
+        edl={withTextEdl}
+        visualAssets={[]}
+        waveformPeaks={[]}
+        sourceDurationSeconds={10}
+        currentTime={2}
+        dirty={true}
+        saving={false}
+        onSeekTimeline={vi.fn()}
+        onChangeEdl={onChangeEdl}
+        onSaveEdl={vi.fn().mockResolvedValue(undefined)}
+        onDiscardEdl={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId("timeline-text-txt_01"));
+    fireEvent.change(screen.getByTestId("timeline-text-content-input"), {
+      target: { value: "Step 1: Boot USB" },
+    });
+    expect(onChangeEdl).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        textOverlays: [expect.objectContaining({ id: "txt_01", text: "Step 1: Boot USB" })],
+      })
+    );
+
+    fireEvent.click(screen.getByTestId("timeline-remove-text-btn"));
+    expect(onChangeEdl).toHaveBeenLastCalledWith(
+      expect.objectContaining({ textOverlays: [] })
+    );
+  });
+
+  it("toggles burn-in captions, switches style, and edits cue overrides in CaptionsPanel", () => {
+    const onChangeEdl = vi.fn();
+    const edl: videosApi.VideoEdl = {
+      schemaVersion: 1,
+      aspectRatio: "9:16",
+      framingMode: "crop",
+      audio: { normalizeLoudness: true, targetLufs: -14, crossfadeMs: 25 },
+      jumpCutSmoothing: { enabled: true, alternatingZoomFactor: 1.04 },
+      segments: [{ id: "seg_01", sourceStart: 0, sourceEnd: 5 }],
+      overlays: [],
+      captions: {
+        enabled: false,
+        style: "word_highlight",
+        position: "bottom",
+        maxWordsPerCue: 4,
+        fontScale: 1,
+        uppercase: false,
+        primaryColor: "#FFFFFF",
+        highlightColor: "#FACC15",
+        cueOverrides: [],
+      },
+    };
+
+    render(
+      <CaptionsPanel
+        edl={edl}
+        signedSubtitlesUrl="https://example.test/subtitles.srt"
+        transcript={{
+          transcript: "Hello world.",
+          segments: [{ id: 0, start: 0.2, end: 2.0, text: "Hello world.", words: [] }],
+        }}
+        onChangeEdl={onChangeEdl}
+        onSeekTimeline={vi.fn()}
+      />
+    );
+
+    expect(screen.getByTestId("download-srt-btn")).toHaveAttribute(
+      "href",
+      "https://example.test/subtitles.srt"
+    );
+
+    fireEvent.click(screen.getByTestId("captions-enabled-switch"));
+    expect(onChangeEdl).toHaveBeenCalledWith(
+      expect.objectContaining({
+        captions: expect.objectContaining({ enabled: true }),
+      })
+    );
+
+    fireEvent.click(screen.getByTestId("caption-style-bold_outline"));
+    expect(onChangeEdl).toHaveBeenCalledWith(
+      expect.objectContaining({
+        captions: expect.objectContaining({ style: "bold_outline" }),
+      })
+    );
+
+    fireEvent.change(screen.getByTestId("caption-cue-input-0"), {
+      target: { value: "Hello corrected world!" },
+    });
+    expect(onChangeEdl).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        captions: expect.objectContaining({
+          cueOverrides: [{ index: 0, text: "Hello corrected world!", hidden: false }],
+        }),
+      })
+    );
+  });
+
+  it("fetches link metadata, handles scrape warnings, and creates a Link Card asset in AddLinkCardDialog", async () => {
+    vi.spyOn(videosApi, "fetchLinkMetadataPreview").mockResolvedValue({
+      url: "https://news.example.com/linux-boot",
+      domain: "news.example.com",
+      siteName: "Tech Daily",
+      title: null,
+      description: null,
+      imageUrl: null,
+      publishedDate: null,
+      fetchSucceeded: false,
+      warning: "Site returned HTTP 403 Forbidden. Provide a manual headline to continue.",
+    });
+
+    const createdAsset: videosApi.VideoVisualAssetDto = {
+      id: "asset-link-1",
+      kind: "LinkCard",
+      title: "Linux Boot Benchmarks",
+      width: 1200,
+      height: 350,
+      signedUrl: "https://example.test/asset-link-1.png",
+      createdAt: "2026-12-05T12:00:00Z",
+    };
+    const createCardSpy = vi
+      .spyOn(videosApi, "createVideoLinkCardAsset")
+      .mockResolvedValue(createdAsset);
+
+    const onCreated = vi.fn();
+    const onClose = vi.fn();
+
+    render(
+      <AddLinkCardDialog
+        open={true}
+        projectId="proj-1"
+        hasEdl={true}
+        onClose={onClose}
+        onCreated={onCreated}
+      />
+    );
+
+    fireEvent.change(screen.getByTestId("link-card-url-input"), {
+      target: { value: "https://news.example.com/linux-boot" },
+    });
+    fireEvent.click(screen.getByTestId("link-card-fetch-btn"));
+
+    expect(await screen.findByTestId("link-card-warning")).toHaveTextContent("403");
+
+    fireEvent.click(screen.getByTestId("link-card-layout-compact"));
+    fireEvent.change(screen.getByTestId("link-card-headline-input"), {
+      target: { value: "Linux Boot Benchmarks" },
+    });
+    fireEvent.change(screen.getByTestId("link-card-badge-input"), {
+      target: { value: "NEWS" },
+    });
+
+    fireEvent.click(screen.getByTestId("link-card-create-btn"));
+
+    await waitFor(() => {
+      expect(createCardSpy).toHaveBeenCalledWith(
+        "proj-1",
+        expect.objectContaining({
+          url: "https://news.example.com/linux-boot",
+          headline: "Linux Boot Benchmarks",
+          badge: "NEWS",
+          layout: "compact",
+          theme: "dark",
+        })
+      );
+      expect(onCreated).toHaveBeenCalledWith(createdAsset, {
+        placeOnTimeline: true,
+        layout: "compact",
+      });
+      expect(onClose).toHaveBeenCalled();
+    });
+  });
+
+  it("supports splitting, trimming source range, and overriding framing on timeline cuts", () => {
+    const onChangeEdl = vi.fn();
+    const StatefulTimeline: React.FC = () => {
+      const [edl, setEdl] = React.useState<videosApi.VideoEdl>({
+        schemaVersion: 1,
+        aspectRatio: "16:9",
+        framingMode: "crop",
+        targetDurationSeconds: 600,
+        audio: { normalizeLoudness: true, targetLufs: -14, crossfadeMs: 30 },
+        jumpCutSmoothing: { enabled: false, alternatingZoomFactor: 1.08 },
+        segments: [{ id: "seg_01", sourceStart: 0, sourceEnd: 10, label: "Opening" }],
+        overlays: [],
+      });
+
+      return (
+        <EdlTimeline
+          edl={edl}
+          visualAssets={[]}
+          waveformPeaks={[]}
+          sourceDurationSeconds={20}
+          currentTime={4.0}
+          dirty={false}
+          saving={false}
+          onSeekTimeline={vi.fn()}
+          onChangeEdl={(next) => {
+            onChangeEdl(next);
+            setEdl(next);
+          }}
+          onSaveEdl={vi.fn().mockResolvedValue(undefined)}
+          onDiscardEdl={vi.fn()}
+        />
+      );
+    };
+
+    render(<StatefulTimeline />);
+
+    fireEvent.click(screen.getByTestId("timeline-segment-seg_01"));
+    fireEvent.click(screen.getByTestId("timeline-split-segment-btn"));
+
+    expect(onChangeEdl).toHaveBeenCalledWith(
+      expect.objectContaining({
+        segments: [
+          expect.objectContaining({ id: "seg_01", sourceStart: 0, sourceEnd: 4 }),
+          expect.objectContaining({ id: "seg_02", sourceStart: 4, sourceEnd: 10 }),
+        ],
+      })
+    );
+
+    fireEvent.change(screen.getByTestId("timeline-segment-end-input"), {
+      target: { value: "8.5" },
+    });
+    expect(onChangeEdl).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        segments: [
+          expect.objectContaining({ id: "seg_01", sourceStart: 0, sourceEnd: 4 }),
+          expect.objectContaining({ id: "seg_02", sourceStart: 4, sourceEnd: 8.5 }),
+        ],
+      })
+    );
+  });
+
+  it("filters TranscriptPanel lines by search text and kept/cut toggle", () => {
+    const edl: videosApi.VideoEdl = {
+      schemaVersion: 1,
+      aspectRatio: "16:9",
+      framingMode: "crop",
+      targetDurationSeconds: 600,
+      audio: { normalizeLoudness: true, targetLufs: -14, crossfadeMs: 30 },
+      jumpCutSmoothing: { enabled: false, alternatingZoomFactor: 1.08 },
+      segments: [{ id: "seg_01", sourceStart: 0, sourceEnd: 3 }],
+      overlays: [],
+    };
+
+    render(
+      <TranscriptPanel
+        edl={edl}
+        retakeClusters={[]}
+        transcript={{
+          transcript: "Keep intro line. Drop noisy retake.",
+          segments: [
+            { id: 0, start: 0.5, end: 2.5, text: "Keep intro line.", words: [] },
+            { id: 1, start: 4.0, end: 6.5, text: "Drop noisy retake.", words: [] },
+          ],
+        }}
+        onSeekSource={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText("Keep intro line.")).toBeInTheDocument();
+    expect(screen.getByText("Drop noisy retake.")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("transcript-filter-cut"));
+    expect(screen.queryByText("Keep intro line.")).not.toBeInTheDocument();
+    expect(screen.getByText("Drop noisy retake.")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("transcript-filter-all"));
+    fireEvent.change(screen.getByTestId("transcript-search-input"), {
+      target: { value: "intro" },
+    });
+    expect(screen.getByText("Keep intro line.")).toBeInTheDocument();
+    expect(screen.queryByText("Drop noisy retake.")).not.toBeInTheDocument();
+  });
+
+  it("controls speed, mute, and keyboard shortcuts in EdlPreviewPlayer", () => {
+    const { container } = render(
+      <EdlPreviewPlayer
+        signedProxyUrl="https://example.test/proxy.mp4"
+        edl={{
+          schemaVersion: 1,
+          aspectRatio: "16:9",
+          framingMode: "crop",
+          targetDurationSeconds: 600,
+          audio: { normalizeLoudness: true, targetLufs: -14, crossfadeMs: 30 },
+          jumpCutSmoothing: { enabled: false, alternatingZoomFactor: 1.08 },
+          segments: [{ id: "seg_01", sourceStart: 0, sourceEnd: 10 }],
+          overlays: [],
+        }}
+        visualAssets={[]}
+        targetDurationSeconds={600}
+      />
+    );
+
+    const videoEl = container.querySelector("video") as HTMLVideoElement;
+    expect(videoEl).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("preview-speed-btn"));
+    expect(screen.getByTestId("preview-speed-btn")).toHaveTextContent("1.25x");
+    expect(videoEl.playbackRate).toBe(1.25);
+
+    fireEvent.click(screen.getByTestId("preview-mute-btn"));
+    expect(videoEl.muted).toBe(true);
+
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(videoEl.currentTime).toBe(1);
+
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    expect(videoEl.currentTime).toBe(0);
+  });
+
+  it("saves project and EDL audio/jump-cut settings from ProjectSettingsDialog", async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    const onClose = vi.fn();
+
+    render(
+      <ProjectSettingsDialog
+        open={true}
+        project={{
+          id: "proj-1",
+          userId: "user-1",
+          title: "Old Title",
+          goalPrompt: "Old goal",
+          aspectRatio: "Landscape16x9",
+          framingMode: "Crop",
+          targetDurationSeconds: 300,
+          status: "ReadyForReview",
+          renderProgressPercent: 0,
+          currentEdlRevision: 1,
+          tags: [],
+          createdAt: "2026-01-01T00:00:00Z",
+          updatedAt: "2026-01-01T00:00:00Z",
+        }}
+        edl={{
+          schemaVersion: 1,
+          aspectRatio: "16:9",
+          framingMode: "crop",
+          targetDurationSeconds: 300,
+          audio: { normalizeLoudness: true, targetLufs: -14, crossfadeMs: 30 },
+          jumpCutSmoothing: { enabled: false, alternatingZoomFactor: 1.08 },
+          segments: [{ id: "seg_01", sourceStart: 0, sourceEnd: 10 }],
+          overlays: [],
+        }}
+        onClose={onClose}
+        onSave={onSave}
+      />
+    );
+
+    fireEvent.change(screen.getByTestId("settings-title-input"), {
+      target: { value: "Updated Title" },
+    });
+    fireEvent.click(screen.getByTestId("settings-aspect-9x16"));
+    fireEvent.click(screen.getByTestId("settings-jumpcut-switch"));
+    fireEvent.click(screen.getByTestId("settings-save-btn"));
+
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith({
+        projectPatch: {
+          title: "Updated Title",
+          goalPrompt: "Old goal",
+          aspectRatio: "Portrait9x16",
+          framingMode: "Crop",
+          targetDurationSeconds: 300,
+        },
+        edlPatch: {
+          aspectRatio: "9:16",
+          framingMode: "crop",
+          targetDurationSeconds: 300,
+          audio: { normalizeLoudness: true, targetLufs: -14, crossfadeMs: 30 },
+          jumpCutSmoothing: { enabled: true, alternatingZoomFactor: 1.08 },
+        },
+      });
+    });
+  });
+
+  it("auto-saves dirty EDL before rendering, shows Failed banner, retries failed clip, and uploads/deletes visuals in VideoStudioPage", async () => {
+    const projectDetail: videosApi.VideoProjectDetailDto = {
+      project: {
+        id: "proj-gap-1",
+        userId: "user-1",
+        title: "Gap Test Episode",
+        aspectRatio: "Landscape16x9",
+        framingMode: "Crop",
+        targetDurationSeconds: 300,
+        status: "Failed",
+        errorMessage: "Clip 2 failed transcription",
+        sourceDurationSeconds: 20,
+        renderProgressPercent: 0,
+        currentEdlRevision: 1,
+        tags: [],
+        createdAt: "2026-01-01T00:00:00Z",
+        updatedAt: "2026-01-01T00:00:00Z",
+      },
+      currentEdl: {
+        schemaVersion: 1,
+        aspectRatio: "16:9",
+        framingMode: "crop",
+        targetDurationSeconds: 300,
+        audio: { normalizeLoudness: true, targetLufs: -14, crossfadeMs: 30 },
+        jumpCutSmoothing: { enabled: false, alternatingZoomFactor: 1.08 },
+        segments: [{ id: "seg_01", sourceStart: 0, sourceEnd: 8, label: "Main" }],
+        overlays: [],
+        textOverlays: [],
+      },
+      silenceIntervals: [],
+      waveformPeaks: [],
+      retakeClusters: [],
+      visualAssets: [
+        {
+          id: "asset-unused-1",
+          kind: "Chart",
+          title: "Unused Chart",
+          signedUrl: "https://example.test/chart.png",
+          width: 1920,
+          height: 1080,
+          createdAt: "2026-01-01T00:00:00Z",
+        },
+      ],
+      revisions: [],
+      sourceClips: [
+        {
+          id: "clip-failed-1",
+          clipIndex: 1,
+          title: "Broken Clip",
+          status: "Failed",
+          errorMessage: "Transcriber down",
+          silenceIntervals: [],
+          waveformPeaks: [],
+          retakeClusters: [],
+          createdAt: "2026-01-01T00:00:00Z",
+        },
+      ],
+    };
+
+    vi.spyOn(videosApi, "getVideoProject").mockResolvedValue(projectDetail);
+    vi.spyOn(videosApi, "getVideoChatHistory").mockResolvedValue({
+      messages: [],
+      questionBatches: [],
+    });
+    const updateEdlSpy = vi.spyOn(videosApi, "updateVideoEdl").mockResolvedValue({
+      id: "rev-2",
+      revisionNumber: 2,
+      author: "User",
+      estimatedDurationSeconds: 8,
+      createdAt: "2026-01-01T00:00:00Z",
+    });
+    const renderSpy = vi.spyOn(videosApi, "triggerVideoRender").mockResolvedValue({
+      taskId: "task-1",
+      project: projectDetail.project,
+    });
+    const retrySpy = vi.spyOn(videosApi, "retryVideoClipIngest").mockResolvedValue({
+      ...projectDetail.sourceClips![0],
+      status: "Ingesting",
+    });
+    const deleteAssetSpy = vi.spyOn(videosApi, "deleteVideoVisualAsset").mockResolvedValue(undefined);
+    const uploadAssetSpy = vi.spyOn(videosApi, "uploadVideoVisualAsset").mockResolvedValue({
+      id: "asset-uploaded-1",
+      kind: "UploadedImage",
+      title: "Architecture Slide",
+      signedUrl: "https://example.test/uploaded.png",
+      width: 1920,
+      height: 1080,
+      createdAt: "2026-01-01T00:00:00Z",
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/videos/proj-gap-1"]}>
+        <Routes>
+          <Route path="/videos/:id" element={<VideoStudioPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByTestId("project-failed-alert")).toHaveTextContent(
+      "Clip 2 failed transcription"
+    );
+
+    fireEvent.click(screen.getByTestId("timeline-add-text-btn"));
+    expect(screen.getByTestId("render-final-video-btn")).toHaveTextContent("Save & Render");
+    fireEvent.click(screen.getByTestId("render-final-video-btn"));
+
+    await waitFor(() => {
+      expect(updateEdlSpy).toHaveBeenCalledWith(
+        "proj-gap-1",
+        expect.objectContaining({
+          textOverlays: [expect.objectContaining({ id: "txt_01" })],
+        }),
+        "Auto-saved before render"
+      );
+      expect(renderSpy).toHaveBeenCalledWith("proj-gap-1");
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: /Visuals/i }));
+    const fileInput = screen.getByTestId("upload-visual-image-input") as HTMLInputElement;
+    const pngFile = new File([new Uint8Array([137, 80, 78, 71])], "slide.png", { type: "image/png" });
+    fireEvent.change(fileInput, { target: { files: [pngFile] } });
+
+    await waitFor(() => {
+      expect(uploadAssetSpy).toHaveBeenCalledWith("proj-gap-1", pngFile);
+      expect(screen.getByText("Architecture Slide")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByTestId("delete-visual-asset-btn-asset-unused-1"));
+    await waitFor(() => {
+      expect(deleteAssetSpy).toHaveBeenCalledWith("proj-gap-1", "asset-unused-1");
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: /Clips/i }));
+    fireEvent.click(screen.getByTestId("retry-clip-ingest-btn-clip-failed-1"));
+    await waitFor(() => {
+      expect(retrySpy).toHaveBeenCalledWith("proj-gap-1", "clip-failed-1");
+    });
   });
 });

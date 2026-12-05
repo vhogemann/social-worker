@@ -175,7 +175,8 @@ public sealed record VideoProjectDetailDto(
     string? SignedOutputUrl,
     IReadOnlyList<VideoVisualAssetDto> VisualAssets,
     IReadOnlyList<VideoEdlRevisionDto> Revisions,
-    IReadOnlyList<VideoSourceClipDto>? SourceClips = null);
+    IReadOnlyList<VideoSourceClipDto>? SourceClips = null,
+    string? SignedSubtitlesUrl = null);
 
 public sealed record VideoPackageAssetDto(
     Guid AssetId,

@@ -1,3 +1,4 @@
+using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using SocialWorker.VideoApi.Data;
@@ -194,6 +195,81 @@ public static class VideoStudioEndpoints
             return Results.NoContent();
         });
 
+        authed.MapPost("/link-preview/fetch", async (
+            HttpContext httpContext,
+            PreviewLinkMetadataRequest request,
+            IVideoVisualAssetService assetService,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out _))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await assetService.PreviewLinkMetadataAsync(request.Url, ct);
+            return ToHttpResult(result);
+        });
+
+        authed.MapPost("/projects/{id:guid}/assets/link-card", async (
+            HttpContext httpContext,
+            Guid id,
+            RenderVideoLinkCardRequest request,
+            IVideoVisualAssetService assetService,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await assetService.RenderLinkCardAsync(userId, id, request, ct);
+            if (!result.IsSuccess)
+            {
+                return result.IsNotFound ? Results.NotFound(new { error = result.Error }) : Results.BadRequest(new { error = result.Error });
+            }
+
+            return Results.Ok(result.Asset);
+        });
+
+        authed.MapPost("/projects/{id:guid}/assets/upload", async (
+            HttpContext httpContext,
+            Guid id,
+            IVideoVisualAssetService assetService,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            if (!httpContext.Request.HasFormContentType)
+            {
+                return Results.BadRequest(new { error = "Multipart form data is required." });
+            }
+
+            var form = await httpContext.Request.ReadFormAsync(ct);
+            var file = form.Files.GetFile("file") ?? form.Files.FirstOrDefault();
+            if (file is null)
+            {
+                return Results.BadRequest(new { error = "Image file is required." });
+            }
+
+            var title = form["title"].FirstOrDefault();
+            await using var stream = file.OpenReadStream();
+            var result = await assetService.UploadImageAsync(
+                userId,
+                id,
+                new UploadVideoImageCommand(stream, file.FileName, file.ContentType, file.Length, title),
+                ct);
+
+            if (!result.IsSuccess)
+            {
+                return result.IsNotFound ? Results.NotFound(new { error = result.Error }) : Results.BadRequest(new { error = result.Error });
+            }
+
+            return Results.Ok(result.Asset);
+        }).DisableAntiforgery();
+
         authed.MapPatch("/projects/{id:guid}/clips/{clipId:guid}", async (
             HttpContext httpContext,
             Guid id,
@@ -230,6 +306,22 @@ public static class VideoStudioEndpoints
             }
 
             return Results.NoContent();
+        });
+
+        authed.MapPost("/projects/{id:guid}/clips/{clipId:guid}/retry-ingest", async (
+            HttpContext httpContext,
+            Guid id,
+            Guid clipId,
+            IVideoProjectService service,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await service.RetryClipIngestAsync(userId, id, clipId, ct);
+            return ToHttpResult(result);
         });
 
         authed.MapPost("/uploads/sessions", async (
@@ -397,6 +489,47 @@ public static class VideoStudioEndpoints
             CancellationToken ct) =>
         {
             return await StreamProtectedMediaAsync(httpContext, id, "asset", assetId, expires, sig, urlService, db, service, ct);
+        }).AllowAnonymous();
+
+        app.MapGet("/api/videos/{id:guid}/subtitles.srt", async (
+            HttpContext httpContext,
+            Guid id,
+            long? expires,
+            string? sig,
+            ISignedMediaUrlService urlService,
+            VideoStudioDbContext db,
+            IVideoProjectService service,
+            CancellationToken ct) =>
+        {
+            var authorized = false;
+
+            if (expires.HasValue && !string.IsNullOrWhiteSpace(sig))
+            {
+                authorized = urlService.ValidateSignature(id, "subtitles", null, expires.Value, sig);
+            }
+
+            if (!authorized && httpContext.User.TryGetUserId(out var userId))
+            {
+                authorized = await db.VideoProjects
+                    .AsNoTracking()
+                    .AnyAsync(p => p.Id == id && p.UserId == userId, ct);
+            }
+
+            if (!authorized)
+            {
+                return Results.Unauthorized();
+            }
+
+            var srt = await service.BuildSubtitlesSrtAsync(id, ct);
+            if (srt is null)
+            {
+                return Results.NotFound();
+            }
+
+            return Results.File(
+                Encoding.UTF8.GetBytes(srt.Value.Content),
+                contentType: "application/x-subrip; charset=utf-8",
+                fileDownloadName: srt.Value.FileName);
         }).AllowAnonymous();
 
         var internalGroup = app.MapGroup("/api/videos/internal").AllowAnonymous();

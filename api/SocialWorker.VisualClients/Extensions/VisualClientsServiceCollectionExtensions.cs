@@ -1,9 +1,12 @@
 using System;
+using System.Net;
+using System.Net.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using SocialWorker.VisualClients.Charts.Datasources.Services;
 using SocialWorker.VisualClients.ImageEngine;
+using SocialWorker.VisualClients.LinkPreviews.Services;
 using SocialWorker.VisualClients.OpenRouter;
 
 namespace SocialWorker.VisualClients.Extensions;
@@ -49,6 +52,22 @@ public static class VisualClientsServiceCollectionExtensions
             client.Timeout = TimeSpan.FromSeconds(120);
         });
 
+        return services;
+    }
+
+    public static IServiceCollection AddLinkPreviewFetcher(this IServiceCollection services)
+    {
+        services.AddHttpClient(LinkPreviewMetadataFetcher.HttpClientName, client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(15);
+        })
+        .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+        {
+            AllowAutoRedirect = false,
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
+        });
+
+        services.AddScoped<ILinkPreviewMetadataFetcher, LinkPreviewMetadataFetcher>();
         return services;
     }
 }

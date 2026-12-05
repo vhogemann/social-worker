@@ -10,6 +10,7 @@ using SocialWorker.VideoApi.Data.Entities;
 using SocialWorker.VideoApi.Features.Agent;
 using SocialWorker.VideoApi.Features.Agent.Tools;
 using SocialWorker.VideoApi.Features.Assets;
+using SocialWorker.VideoApi.Features.Edl.Models;
 using SocialWorker.VideoApi.Features.Edl.Services;
 using SocialWorker.VideoApi.Features.Projects;
 using SocialWorker.VideoApi.Infrastructure;
@@ -72,7 +73,10 @@ public class VideoAgentToolsAndMcpTests
             new ViewVideoAssetTool(fakeAssetService),
             new DeleteVideoAssetTool(fakeAssetService),
             new ListVideoRevisionsTool(testDb.Db),
-            new RestoreVideoRevisionTool(fakeProjectService)
+            new RestoreVideoRevisionTool(fakeProjectService),
+            new ConfigureCaptionsTool(testDb.Db, validator),
+            new ManageTextOverlaysTool(testDb.Db, validator),
+            new RenderVideoLinkCardTool(fakeAssetService)
         };
 
         var executor = new AgentToolExecutor(tools, NullLogger<AgentToolExecutor>.Instance);
@@ -104,7 +108,10 @@ public class VideoAgentToolsAndMcpTests
             "view_video_asset",
             "delete_video_asset",
             "list_video_revisions",
-            "restore_video_revision"
+            "restore_video_revision",
+            "configure_captions",
+            "manage_text_overlays",
+            "render_link_preview_card"
         };
         foreach (var toolName in expectedTools)
         {
@@ -223,6 +230,65 @@ public class VideoAgentToolsAndMcpTests
         var restoreCall = await CallMcpToolAsync(mcpServer, userId, "restore_video_revision", new { projectId = project.Id, revisionNumber = firstRevisionNumber });
         Assert.False(restoreCall.IsError);
         Assert.Contains($"\"restoredFromRevision\":{firstRevisionNumber}", restoreCall.Content[0].Text);
+
+        var capCall = await CallMcpToolAsync(mcpServer, userId, "configure_captions", new
+        {
+            projectId = project.Id,
+            enabled = true,
+            style = "word_highlight",
+            maxWordsPerCue = 3,
+            cueOverrides = new[] { new { index = 0, text = "Updated opener", hidden = false } }
+        });
+        Assert.False(capCall.IsError);
+        Assert.Contains("\"enabled\":true", capCall.Content[0].Text);
+        Assert.Contains("Updated opener", capCall.Content[0].Text);
+
+        var textAddCall = await CallMcpToolAsync(mcpServer, userId, "manage_text_overlays", new
+        {
+            projectId = project.Id,
+            action = "add",
+            overlay = new
+            {
+                text = "Benchmarks 2026",
+                subtitle = "1080p Render",
+                timelineStart = 1.0,
+                timelineEnd = 4.0,
+                preset = "callout",
+                position = "top"
+            }
+        });
+        Assert.False(textAddCall.IsError);
+        Assert.Contains("txt_01", textAddCall.Content[0].Text);
+        Assert.Contains("Benchmarks 2026", textAddCall.Content[0].Text);
+
+        var partialEdlCall = await CallMcpToolAsync(mcpServer, userId, "update_video_edl", new
+        {
+            projectId = project.Id,
+            summary = "Trimmed without resending captions",
+            edl = new
+            {
+                schemaVersion = 1,
+                aspectRatio = "16:9",
+                framingMode = "crop",
+                segments = new[] { new { id = "seg_01", sourceStart = 0.0, sourceEnd = 10.0 } },
+                overlays = Array.Empty<object>()
+            }
+        });
+        Assert.False(partialEdlCall.IsError);
+        Assert.Contains("\"textOverlayCount\":1", partialEdlCall.Content[0].Text);
+        Assert.Contains("\"captionsEnabled\":true", partialEdlCall.Content[0].Text);
+
+        var linkCardCall = await CallMcpToolAsync(mcpServer, userId, "render_link_preview_card", new
+        {
+            projectId = project.Id,
+            url = "https://arstechnica.com/news/ai-chips",
+            layout = "compact",
+            theme = "dark",
+            headline = "AI Chips Benchmark 2026",
+            badge = "NEWS"
+        });
+        Assert.False(linkCardCall.IsError);
+        Assert.Contains("AI Chips Benchmark 2026", linkCardCall.Content[0].Text);
     }
 
     private static async Task<McpToolCallResult> CallMcpToolAsync(McpServer server, Guid userId, string toolName, object arguments)
@@ -264,8 +330,18 @@ public class VideoAgentToolsAndMcpTests
         public Task<VisualAssetOperationResult> ImportImageFromUrlAsync(Guid userId, Guid projectId, ImportVideoImageRequest request, CancellationToken ct = default)
             => CreateAsync(projectId, VideoVisualAssetKind.UploadedImage, request.Title ?? "Imported Image", ct);
 
+        public Task<VisualAssetOperationResult> UploadImageAsync(Guid userId, Guid projectId, UploadVideoImageCommand command, CancellationToken ct = default)
+            => CreateAsync(projectId, VideoVisualAssetKind.UploadedImage, command.Title ?? "Uploaded Image", ct);
+
         public Task<VisualAssetOperationResult> RenderCodeBlockAsync(Guid userId, Guid projectId, RenderVideoCodeBlockRequest request, CancellationToken ct = default)
             => CreateAsync(projectId, VideoVisualAssetKind.CodeBlock, request.Title ?? "Code Snippet", ct);
+
+        public Task<VideoOperationResult<LinkMetadataPreviewDto>> PreviewLinkMetadataAsync(string url, CancellationToken ct = default)
+            => Task.FromResult(VideoOperationResult<LinkMetadataPreviewDto>.Ok(new LinkMetadataPreviewDto(
+                url, "example.com", "Example", "Example Headline", "Summary", null, null, true, null)));
+
+        public Task<VisualAssetOperationResult> RenderLinkCardAsync(Guid userId, Guid projectId, RenderVideoLinkCardRequest request, CancellationToken ct = default)
+            => CreateAsync(projectId, VideoVisualAssetKind.LinkCard, request.Title ?? request.Headline ?? "Link Card", ct);
 
         public async Task<VideoOperationResult<VideoAssetInspectionResult>> InspectAssetAsync(Guid userId, Guid projectId, Guid assetId, int maxDimension = 512, CancellationToken ct = default)
         {
@@ -369,6 +445,9 @@ public class VideoAgentToolsAndMcpTests
         public Task<VideoOperationResult<bool>> DeleteClipAsync(Guid userId, Guid projectId, Guid clipId, CancellationToken ct = default)
             => throw new NotImplementedException();
 
+        public Task<VideoOperationResult<VideoSourceClipDto>> RetryClipIngestAsync(Guid userId, Guid projectId, Guid clipId, CancellationToken ct = default)
+            => throw new NotImplementedException();
+
         public Task<VideoOperationResult<RenderQueuedResponse>> TriggerRenderAsync(Guid userId, Guid projectId, TriggerRenderRequest request, CancellationToken ct = default)
             => throw new NotImplementedException();
 
@@ -376,6 +455,9 @@ public class VideoAgentToolsAndMcpTests
             => throw new NotImplementedException();
 
         public Task<VideoOperationResult<VideoPackageDto>> GetPackageInternalAsync(Guid projectId, CancellationToken ct = default)
+            => throw new NotImplementedException();
+
+        public Task<(string Content, string FileName)?> BuildSubtitlesSrtAsync(Guid projectId, CancellationToken ct = default)
             => throw new NotImplementedException();
 
         public Task<(string FullPath, string ContentType)?> ResolveMediaFileAsync(Guid projectId, string kind, Guid? assetId, CancellationToken ct = default)

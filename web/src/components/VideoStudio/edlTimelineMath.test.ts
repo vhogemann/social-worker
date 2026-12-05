@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import type { VideoEdl } from "../../api/videos";
 import {
+  addOverlayToEdl,
+  addTextOverlayToEdl,
   buildTimelineSegments,
   extractSegmentWaveformPeaks,
   formatTimecode,
@@ -13,8 +15,14 @@ import {
   mapTimelineToSource,
   removeOverlayFromEdl,
   removeSegmentFromEdl,
+  removeTextOverlayFromEdl,
   reorderSegmentInEdl,
+  setCaptionCueOverrideInEdl,
+  splitSegmentAtTimelineTime,
+  updateCaptionsInEdl,
   updateOverlayInEdl,
+  updateSegmentInEdl,
+  updateTextOverlayInEdl,
 } from "./edlTimelineMath";
 
 const sampleEdl: VideoEdl = {
@@ -196,5 +204,75 @@ describe("edlTimelineMath", () => {
     expect(movedLater.segments.map((s) => s.id)).toEqual(["seg_01", "seg_02", "seg_03"]);
 
     expect(reorderSegmentInEdl(multiClipEdl, "seg_01", -1)).toBe(multiClipEdl);
+  });
+
+  it("adds, updates, removes text overlays and updates caption settings + cue overrides", () => {
+    const addedRes = addTextOverlayToEdl(sampleEdl, 2.0, "callout");
+    expect(addedRes.added.id).toBe("txt_01");
+    expect(addedRes.edl.textOverlays).toHaveLength(1);
+
+    const updatedText = updateTextOverlayInEdl(addedRes.edl, "txt_01", {
+      text: "Important Point",
+      timelineStart: -1,
+      timelineEnd: 30,
+    });
+    expect(updatedText.textOverlays?.[0].text).toBe("Important Point");
+    expect(updatedText.textOverlays?.[0].timelineStart).toBe(0);
+    expect(updatedText.textOverlays?.[0].timelineEnd).toBe(15);
+
+    const removedText = removeTextOverlayFromEdl(updatedText, "txt_01");
+    expect(removedText.textOverlays).toHaveLength(0);
+
+    const withCaptions = updateCaptionsInEdl(sampleEdl, {
+      enabled: true,
+      style: "bold_outline",
+      uppercase: true,
+    });
+    expect(withCaptions.captions?.enabled).toBe(true);
+    expect(withCaptions.captions?.style).toBe("bold_outline");
+
+    const withOverride = setCaptionCueOverrideInEdl(withCaptions, 0, {
+      text: "Custom fixed caption",
+      hidden: false,
+    });
+    expect(withOverride.captions?.cueOverrides).toHaveLength(1);
+    expect(withOverride.captions?.cueOverrides[0].text).toBe("Custom fixed caption");
+
+    const clearedOverride = setCaptionCueOverrideInEdl(withOverride, 0, null);
+    expect(clearedOverride.captions?.cueOverrides).toHaveLength(0);
+  });
+
+  it("adds overlays, splits cuts at playhead, and updates segment trim + framing safely", () => {
+    const { edl: withOv, added } = addOverlayToEdl(
+      sampleEdl,
+      { id: "asset-link", kind: "LinkCard", title: "News Card", width: 1200, height: 350 },
+      12.5
+    );
+    expect(added.id).toBe("ov_02");
+    expect(added.layout).toBe("lower_third");
+    expect(added.timelineStart).toBe(12.5);
+    expect(added.timelineEnd).toBe(15);
+
+    expect(splitSegmentAtTimelineTime(withOv, "seg_01", 0.05)).toBeNull();
+    const splitRes = splitSegmentAtTimelineTime(withOv, "seg_01", 2.5);
+    expect(splitRes).not.toBeNull();
+    expect(splitRes!.leftId).toBe("seg_01");
+    expect(splitRes!.rightId).toBe("seg_03");
+    expect(splitRes!.edl.segments.map((s) => s.id)).toEqual(["seg_01", "seg_03", "seg_02"]);
+    expect(splitRes!.edl.segments[0].sourceEnd).toBeCloseTo(3.5, 2);
+    expect(splitRes!.edl.segments[1].sourceStart).toBeCloseTo(3.5, 2);
+    expect(splitRes!.edl.segments[1].sourceEnd).toBeCloseTo(6.0, 2);
+
+    const updated = updateSegmentInEdl(
+      splitRes!.edl,
+      "seg_02",
+      { sourceEnd: 14.0, framingMode: "blur_pad" },
+      30
+    );
+    const updatedSeg = updated.segments.find((s) => s.id === "seg_02");
+    expect(updatedSeg?.sourceEnd).toBe(14.0);
+    expect(updatedSeg?.framingMode).toBe("blur_pad");
+    expect(getEditedDuration(updated)).toBeCloseTo(9.0, 2);
+    expect(updated.overlays.map((o) => o.id)).toEqual(["ov_01"]);
   });
 });

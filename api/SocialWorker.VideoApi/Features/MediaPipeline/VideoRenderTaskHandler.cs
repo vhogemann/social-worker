@@ -1,11 +1,14 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using SocialWorker.BackgroundTasks.Abstractions;
 using SocialWorker.BackgroundTasks.Models;
 using SocialWorker.VideoApi.Data;
 using SocialWorker.VideoApi.Data.Entities;
 using SocialWorker.VideoApi.Features.Edl.Models;
 using SocialWorker.VideoApi.Features.Edl.Services;
+using SocialWorker.VideoApi.Features.Projects;
+using SocialWorker.VideoApi.Infrastructure;
 
 namespace SocialWorker.VideoApi.Features.MediaPipeline;
 
@@ -21,6 +24,9 @@ public sealed class VideoRenderTaskHandler : BackgroundTaskHandlerBase<VideoRend
     private readonly IVideoEngineClient _videoEngine;
     private readonly IVideoEdlValidator _edlValidator;
     private readonly IBackgroundTaskQueue _taskQueue;
+    private readonly IVideoPackageBuilder? _packageBuilder;
+    private readonly IVideoCaptionBuilder _captionBuilder;
+    private readonly VideoStudioOptions? _studioOptions;
     private readonly ILogger<VideoRenderTaskHandler> _logger;
 
     public VideoRenderTaskHandler(
@@ -28,13 +34,19 @@ public sealed class VideoRenderTaskHandler : BackgroundTaskHandlerBase<VideoRend
         IVideoEngineClient videoEngine,
         IVideoEdlValidator edlValidator,
         IBackgroundTaskQueue taskQueue,
-        ILogger<VideoRenderTaskHandler> logger)
+        ILogger<VideoRenderTaskHandler> logger,
+        IVideoPackageBuilder? packageBuilder = null,
+        IVideoCaptionBuilder? captionBuilder = null,
+        IOptions<VideoStudioOptions>? studioOptions = null)
     {
         _db = db;
         _videoEngine = videoEngine;
         _edlValidator = edlValidator;
         _taskQueue = taskQueue;
         _logger = logger;
+        _packageBuilder = packageBuilder;
+        _captionBuilder = captionBuilder ?? new VideoCaptionBuilder();
+        _studioOptions = studioOptions?.Value;
     }
 
     public override string TaskType => TaskTypeName;
@@ -136,6 +148,49 @@ public sealed class VideoRenderTaskHandler : BackgroundTaskHandlerBase<VideoRend
         }).ToList();
 
         var renderEdl = edl with { Segments = normalizedSegments, Overlays = resolvedOverlays };
+        List<VideoCaptionCueDto>? renderCaptionCues = null;
+
+        if (_packageBuilder is not null)
+        {
+            var clipTranscripts = new Dictionary<Guid, TranscriptDocumentDto>();
+            foreach (var clip in project.SourceClips)
+            {
+                if (!string.IsNullOrWhiteSpace(clip.TranscriptPath))
+                {
+                    var doc = await _packageBuilder.LoadTranscriptByPathAsync(clip.TranscriptPath, ct);
+                    if (doc is not null)
+                    {
+                        clipTranscripts[clip.Id] = doc;
+                    }
+                }
+            }
+
+            var fallbackTranscript = await _packageBuilder.LoadTranscriptAsync(project, ct);
+            if (clipTranscripts.Count > 0 || fallbackTranscript is not null)
+            {
+                var allCues = _captionBuilder.BuildCaptionCues(renderEdl, clipTranscripts, defaultClipId, fallbackTranscript);
+                var visibleCues = allCues.Where(c => !c.IsHidden).ToList();
+
+                if (_studioOptions is not null && !string.IsNullOrWhiteSpace(_studioOptions.VideosRootPath))
+                {
+                    var srtContent = _captionBuilder.BuildSrt(visibleCues);
+                    if (!string.IsNullOrWhiteSpace(srtContent))
+                    {
+                        var srtFullPath = VideoStoragePathHelper.ResolveSafePath(
+                            _studioOptions.VideosRootPath,
+                            $"projects/{project.Id:D}/output.srt");
+                        Directory.CreateDirectory(Path.GetDirectoryName(srtFullPath)!);
+                        await File.WriteAllTextAsync(srtFullPath, srtContent, ct);
+                    }
+                }
+
+                if (renderEdl.Captions.Enabled && visibleCues.Count > 0)
+                {
+                    renderCaptionCues = visibleCues;
+                }
+            }
+        }
+
         var outputRelativePath = $"projects/{project.Id:D}/output.mp4";
         var requestedJobId = $"render_{project.Id:N}_{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}";
 
@@ -146,7 +201,8 @@ public sealed class VideoRenderTaskHandler : BackgroundTaskHandlerBase<VideoRend
                 outputRelativePath,
                 renderEdl,
                 requestedJobId,
-                SourceClips: sourceClipsMap.Count > 0 ? sourceClipsMap : null), ct);
+                SourceClips: sourceClipsMap.Count > 0 ? sourceClipsMap : null,
+                CaptionCues: renderCaptionCues), ct);
 
             project.MarkRendering(start.JobId, start.Encoder);
             await _db.SaveChangesAsync(ct);

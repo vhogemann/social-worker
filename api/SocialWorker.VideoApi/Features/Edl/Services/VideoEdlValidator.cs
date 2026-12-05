@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using SocialWorker.VideoApi.Features.Edl.Models;
 
 namespace SocialWorker.VideoApi.Features.Edl.Services;
@@ -29,6 +30,11 @@ public sealed class VideoEdlValidator : IVideoEdlValidator
         "lower_third"
     };
     private static readonly HashSet<string> AllowedOverlayTransitions = new(StringComparer.Ordinal) { "none", "fade" };
+    private static readonly HashSet<string> AllowedTextPresets = new(StringComparer.Ordinal) { "title", "callout", "lower_third", "badge" };
+    private static readonly HashSet<string> AllowedTextPositions = new(StringComparer.Ordinal) { "top", "center", "bottom", "top_left", "top_right", "bottom_left", "bottom_right" };
+    private static readonly HashSet<string> AllowedCaptionStyles = new(StringComparer.Ordinal) { "word_highlight", "bold_outline", "clean_bar" };
+    private static readonly HashSet<string> AllowedCaptionPositions = new(StringComparer.Ordinal) { "bottom", "center", "top" };
+    private static readonly Regex HexColorRegex = new("^#[0-9a-fA-F]{6}$", RegexOptions.Compiled);
 
     public EdlValidationResult Validate(
         VideoEdl edl,
@@ -206,6 +212,141 @@ public sealed class VideoEdlValidator : IVideoEdlValidator
             else if (string.IsNullOrWhiteSpace(overlay.FilePath))
             {
                 errors.Add($"Overlay '{overlay.Id}' must specify either mediaAssetId or filePath.");
+            }
+        }
+
+        var textOverlayIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var txt in edl.TextOverlays ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(txt.Id))
+            {
+                errors.Add("Every EDL text overlay must have a non-empty id.");
+            }
+            else if (!textOverlayIds.Add(txt.Id))
+            {
+                errors.Add($"Duplicate text overlay id '{txt.Id}'.");
+            }
+
+            if (string.IsNullOrWhiteSpace(txt.Text))
+            {
+                errors.Add($"Text overlay '{txt.Id}' must have non-empty text.");
+            }
+            else if (txt.Text.Length > 300)
+            {
+                errors.Add($"Text overlay '{txt.Id}' text must be at most 300 characters.");
+            }
+
+            if (txt.Subtitle is { Length: > 160 })
+            {
+                errors.Add($"Text overlay '{txt.Id}' subtitle must be at most 160 characters.");
+            }
+
+            if (!AllowedTextPresets.Contains(txt.Preset))
+            {
+                errors.Add($"Text overlay '{txt.Id}' has invalid preset '{txt.Preset}'.");
+            }
+
+            if (!AllowedTextPositions.Contains(txt.Position))
+            {
+                errors.Add($"Text overlay '{txt.Id}' has invalid position '{txt.Position}'.");
+            }
+
+            if (txt.FontScale < 0.6 || txt.FontScale > 2.0)
+            {
+                errors.Add($"Text overlay '{txt.Id}' fontScale must be between 0.6 and 2.0.");
+            }
+
+            if (!HexColorRegex.IsMatch(txt.Color))
+            {
+                errors.Add($"Text overlay '{txt.Id}' color '{txt.Color}' must be a #RRGGBB hex color.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(txt.BackgroundColor)
+                && !string.Equals(txt.BackgroundColor, "transparent", StringComparison.OrdinalIgnoreCase)
+                && !HexColorRegex.IsMatch(txt.BackgroundColor))
+            {
+                errors.Add($"Text overlay '{txt.Id}' backgroundColor '{txt.BackgroundColor}' must be 'transparent' or a #RRGGBB hex color.");
+            }
+
+            if (txt.BackgroundOpacity < 0.0 || txt.BackgroundOpacity > 1.0)
+            {
+                errors.Add($"Text overlay '{txt.Id}' backgroundOpacity must be between 0.0 and 1.0.");
+            }
+
+            if (!AllowedOverlayTransitions.Contains(txt.Transition))
+            {
+                errors.Add($"Text overlay '{txt.Id}' has invalid transition '{txt.Transition}'.");
+            }
+
+            if (txt.TransitionDurationMs < 0 || txt.TransitionDurationMs > 2000)
+            {
+                errors.Add($"Text overlay '{txt.Id}' transitionDurationMs must be between 0 and 2000.");
+            }
+
+            if (txt.TimelineStart < 0)
+            {
+                errors.Add($"Text overlay '{txt.Id}' timelineStart cannot be negative.");
+            }
+
+            if (txt.TimelineEnd <= txt.TimelineStart + 0.1)
+            {
+                errors.Add($"Text overlay '{txt.Id}' duration must exceed 0.1s.");
+            }
+
+            if (txt.TimelineEnd > estimatedDuration + 0.05)
+            {
+                errors.Add($"Text overlay '{txt.Id}' timelineEnd ({txt.TimelineEnd:F2}s) exceeds edited timeline duration ({estimatedDuration:F2}s).");
+            }
+        }
+
+        if (edl.Captions is not null)
+        {
+            if (!AllowedCaptionStyles.Contains(edl.Captions.Style))
+            {
+                errors.Add($"Invalid captions style '{edl.Captions.Style}'.");
+            }
+
+            if (!AllowedCaptionPositions.Contains(edl.Captions.Position))
+            {
+                errors.Add($"Invalid captions position '{edl.Captions.Position}'.");
+            }
+
+            if (edl.Captions.MaxWordsPerCue < 1 || edl.Captions.MaxWordsPerCue > 10)
+            {
+                errors.Add("captions.maxWordsPerCue must be between 1 and 10.");
+            }
+
+            if (edl.Captions.FontScale < 0.7 || edl.Captions.FontScale > 1.8)
+            {
+                errors.Add("captions.fontScale must be between 0.7 and 1.8.");
+            }
+
+            if (!HexColorRegex.IsMatch(edl.Captions.PrimaryColor))
+            {
+                errors.Add($"captions.primaryColor '{edl.Captions.PrimaryColor}' must be a #RRGGBB hex color.");
+            }
+
+            if (!HexColorRegex.IsMatch(edl.Captions.HighlightColor))
+            {
+                errors.Add($"captions.highlightColor '{edl.Captions.HighlightColor}' must be a #RRGGBB hex color.");
+            }
+
+            var seenCueIndices = new HashSet<int>();
+            foreach (var ov in edl.Captions.CueOverrides ?? [])
+            {
+                if (ov.Index < 0)
+                {
+                    errors.Add("captions.cueOverrides index cannot be negative.");
+                }
+                else if (!seenCueIndices.Add(ov.Index))
+                {
+                    errors.Add($"Duplicate caption cue override index {ov.Index}.");
+                }
+
+                if (ov.Text is { Length: > 300 })
+                {
+                    errors.Add($"Caption cue override {ov.Index} text must be at most 300 characters.");
+                }
             }
         }
 

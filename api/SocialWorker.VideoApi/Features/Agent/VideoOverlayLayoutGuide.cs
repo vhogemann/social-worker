@@ -61,14 +61,22 @@ public static class VideoOverlayLayoutGuide
         var isTextRichOverlay = kind is VideoVisualAssetKind.Chart
             or VideoVisualAssetKind.Diagram
             or VideoVisualAssetKind.TemplateCard
-            or VideoVisualAssetKind.CodeBlock;
-        IReadOnlyList<string> recommendedLayouts = isTextRichOverlay
-            ? ["fullscreen", "split_top"]
-            : ["fullscreen", "split_top", "pip_top_right", "pip_bottom_right"];
+            or VideoVisualAssetKind.CodeBlock
+            or VideoVisualAssetKind.LinkCard;
+        var isCompactBanner = kind == VideoVisualAssetKind.LinkCard && assetWidth > assetHeight * 2;
+        IReadOnlyList<string> recommendedLayouts = isCompactBanner
+            ? ["lower_third", "split_top"]
+            : isTextRichOverlay
+                ? ["fullscreen", "split_top"]
+                : ["fullscreen", "split_top", "pip_top_right", "pip_bottom_right"];
 
         var canvasLabel = $"{canvasW}x{canvasH}";
         string? warning = null;
-        if (isTextRichOverlay && (pipSize.Width < 600 || pipSize.Height < 360))
+        if (isCompactBanner && (pipSize.Width < 500 || pipSize.Height < 140))
+        {
+            warning = $"In pip_top_right/pip_bottom_right this compact LinkCard renders at only {pipSize.Label}px on {canvasLabel}. Use 'lower_third' ({lowerSize.Label}px) or 'split_top' ({splitSize.Label}px) instead.";
+        }
+        else if (isTextRichOverlay && (pipSize.Width < 600 || pipSize.Height < 360))
         {
             warning = $"In pip_top_right/pip_bottom_right this {kind} renders at only {pipSize.Label}px on {canvasLabel} (too small for readable text/labels). Use 'fullscreen' ({fsSize.Label}px) or 'split_top' ({splitSize.Label}px) instead.";
         }

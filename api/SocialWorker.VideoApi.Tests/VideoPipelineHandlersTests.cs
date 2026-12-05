@@ -7,6 +7,7 @@ using SocialWorker.VideoApi.Data.Entities;
 using SocialWorker.VideoApi.Features.Edl.Models;
 using SocialWorker.VideoApi.Features.Edl.Services;
 using SocialWorker.VideoApi.Features.MediaPipeline;
+using SocialWorker.VideoApi.Features.Projects;
 using SocialWorker.VideoApi.Infrastructure;
 
 namespace SocialWorker.VideoApi.Tests;
@@ -391,6 +392,94 @@ public class VideoPipelineHandlersTests
         Assert.Equal(clip2.RawVideoPath, fakeEngine.LastRenderRequest.SourceClips[clip2.Id.ToString("D")]);
         Assert.Equal(clip1.Id, fakeEngine.LastRenderRequest.Edl.Segments[0].ClipId);
         Assert.Equal(clip2.Id, fakeEngine.LastRenderRequest.Edl.Segments[1].ClipId);
+    }
+
+    [Fact]
+    public async Task VideoRenderTaskHandler_PopulatesCaptionCuesAndWritesSrt_WhenCaptionsEnabled()
+    {
+        await using var testDb = await SqliteTestDb.CreateAsync();
+        using var workspace = new TempVideoWorkspace();
+        var options = Options.Create(new VideoStudioOptions
+        {
+            VideosRootPath = workspace.VideosRoot,
+            TranscriptsRootPath = workspace.TranscriptsRoot
+        });
+
+        var queue = new FakeBackgroundTaskQueue();
+        var userId = Guid.NewGuid();
+        var project = VideoProject.Create(userId, "Captioned Episode");
+        var clip1 = VideoSourceClip.Create(project.Id, 1, "Clip 1");
+        var transcriptRel = $"projects/{project.Id:D}/clips/{clip1.Id:D}/transcript.json";
+        var transcriptFull = Path.Combine(workspace.TranscriptsRoot, "projects", project.Id.ToString("D"), "clips", clip1.Id.ToString("D"), "transcript.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(transcriptFull)!);
+        await File.WriteAllTextAsync(transcriptFull, JsonSerializer.Serialize(new TranscriptDocumentDto(
+            transcriptRel,
+            "en",
+            6.0,
+            "Captions make videos clear.",
+            [
+                new TranscriptSegmentDto(
+                    0,
+                    0.2,
+                    2.6,
+                    "Captions make videos clear.",
+                    [
+                        new TranscriptWordDto("Captions", 0.2, 0.7, 0.99),
+                        new TranscriptWordDto("make", 0.8, 1.1, 0.99),
+                        new TranscriptWordDto("videos", 1.2, 1.7, 0.99),
+                        new TranscriptWordDto("clear.", 1.8, 2.5, 0.99)
+                    ])
+            ])));
+
+        clip1.MarkRawUploaded($"projects/{project.Id:D}/clips/{clip1.Id:D}/raw.mp4");
+        clip1.ApplyAnalysisResults(6.0, 1080, 1920, 30.0, "a1.wav", "p1.mp4", "[]", "[]");
+        clip1.MarkReady(transcriptRel);
+
+        var edl = new VideoEdl
+        {
+            AspectRatio = "9:16",
+            Segments = [new VideoEdlSegment { Id = "seg_01", ClipId = clip1.Id, SourceStart = 0.0, SourceEnd = 4.0 }],
+            Captions = new VideoEdlCaptionSettings { Enabled = true, Style = "word_highlight", MaxWordsPerCue = 4 }
+        };
+
+        project.MarkRawUploaded(clip1.RawVideoPath!);
+        project.ApplyAnalysisResults(6.0, 1080, 1920, 30.0, "a1.wav", "p1.mp4", "[]", "[]");
+        project.ApplyTranscriptAndInitialEdl(transcriptRel, "en", JsonSerializer.Serialize(edl), 1);
+
+        testDb.Db.VideoProjects.Add(project);
+        testDb.Db.VideoSourceClips.Add(clip1);
+        await testDb.Db.SaveChangesAsync();
+
+        var fakeEngine = new FakeVideoEngineClient
+        {
+            RenderStatuses = new Queue<VideoEngineRenderStatusResponse>(
+            [
+                new VideoEngineRenderStatusResponse("job_cap", "completed", 100, "h264_nvenc", $"projects/{project.Id:D}/output.mp4", 4.0, null)
+            ])
+        };
+
+        var handler = new VideoRenderTaskHandler(
+            testDb.Db,
+            fakeEngine,
+            new VideoEdlValidator(),
+            queue,
+            NullLogger<VideoRenderTaskHandler>.Instance,
+            new VideoPackageBuilder(options, NullLogger<VideoPackageBuilder>.Instance),
+            new VideoCaptionBuilder(),
+            options);
+
+        var result = await handler.ExecuteAsync(new VideoRenderTaskPayload(project.Id), new FakeTaskExecutionContext(), CancellationToken.None);
+
+        Assert.Equal(TaskOutcome.Success, result.Outcome);
+        Assert.NotNull(fakeEngine.LastRenderRequest);
+        Assert.NotNull(fakeEngine.LastRenderRequest!.CaptionCues);
+        Assert.Single(fakeEngine.LastRenderRequest.CaptionCues!);
+        Assert.Equal("Captions make videos clear.", fakeEngine.LastRenderRequest.CaptionCues![0].Text);
+
+        var srtFull = Path.Combine(workspace.VideosRoot, "projects", project.Id.ToString("D"), "output.srt");
+        Assert.True(File.Exists(srtFull));
+        var srtContent = await File.ReadAllTextAsync(srtFull);
+        Assert.Contains("Captions make videos clear.", srtContent);
     }
 
     private sealed class FakeVideoEngineClient : IVideoEngineClient
