@@ -54,6 +54,7 @@ public sealed class VideoIngestTaskHandler : BackgroundTaskHandlerBase<VideoInge
         var project = await _db.VideoProjects
             .Include(p => p.SourceClips)
             .Include(p => p.VisualAssets)
+            .Include(p => p.Versions)
             .FirstOrDefaultAsync(p => p.Id == payload.ProjectId, ct);
 
         if (project is null)
@@ -177,7 +178,20 @@ public sealed class VideoIngestTaskHandler : BackgroundTaskHandlerBase<VideoInge
                 transcriptDoc = await JsonSerializer.DeserializeAsync<TranscriptDocumentDto>(fs, JsonOptions, ct);
             }
 
-            if (string.IsNullOrWhiteSpace(project.CurrentEdlJson))
+            var primary = project.Versions.FirstOrDefault(v => v.IsPrimary);
+            if (primary is null)
+            {
+                primary = VideoProjectVersion.CreatePrimaryFromProject(project);
+                _db.VideoProjectVersions.Add(primary);
+                if (!project.Versions.Any(v => v.Id == primary.Id))
+                {
+                    project.Versions.Add(primary);
+                }
+            }
+
+            primary.ResolveAspectRatioIfAuto(analyzeResult.Probe.Width, analyzeResult.Probe.Height);
+
+            if (string.IsNullOrWhiteSpace(primary.CurrentEdlJson))
             {
                 var baselineEdl = _edlBuilder.BuildBaseline(
                     project,
@@ -187,7 +201,7 @@ public sealed class VideoIngestTaskHandler : BackgroundTaskHandlerBase<VideoInge
 
                 var validation = VideoClipEdlHelper.ValidateEdlForProject(_edlValidator, baselineEdl, project);
                 var edlJson = JsonSerializer.Serialize(baselineEdl, JsonOptions);
-                var nextRev = project.CurrentEdlRevision + 1;
+                var nextRev = primary.CurrentEdlRevision + 1;
 
                 var revision = VideoEdlRevision.Create(
                     project.Id,
@@ -195,18 +209,21 @@ public sealed class VideoIngestTaskHandler : BackgroundTaskHandlerBase<VideoInge
                     VideoEdlRevisionAuthor.Baseline,
                     "Baseline rough cut (silence trimmed + retake hints)",
                     edlJson,
-                    validation.IsValid ? validation.EstimatedDurationSeconds : analyzeResult.Probe.Duration);
+                    validation.IsValid ? validation.EstimatedDurationSeconds : analyzeResult.Probe.Duration,
+                    primary.Id);
 
                 _db.VideoEdlRevisions.Add(revision);
+                primary.ApplyEdlRevision(edlJson, nextRev);
                 project.ApplyTranscriptAndInitialEdl(
                     effectiveTranscriptRel,
                     transcribeResult.Language ?? transcriptDoc?.Language,
                     edlJson,
                     nextRev);
+                project.SyncFromPrimaryVersion(primary);
             }
             else if (clip is not null)
             {
-                var existingEdl = JsonSerializer.Deserialize<VideoEdl>(project.CurrentEdlJson, JsonOptions);
+                var existingEdl = JsonSerializer.Deserialize<VideoEdl>(primary.CurrentEdlJson, JsonOptions);
                 if (existingEdl is not null && !existingEdl.Segments.Any(s => s.ClipId == clip.Id))
                 {
                     var nextSegNum = VideoClipEdlHelper.ResolveNextSegmentNumber(existingEdl);
@@ -228,17 +245,19 @@ public sealed class VideoIngestTaskHandler : BackgroundTaskHandlerBase<VideoInge
                         if (validation.IsValid)
                         {
                             var edlJson = JsonSerializer.Serialize(updatedEdl, JsonOptions);
-                            var nextRev = project.CurrentEdlRevision + 1;
+                            var nextRev = primary.CurrentEdlRevision + 1;
                             var revision = VideoEdlRevision.Create(
                                 project.Id,
                                 nextRev,
                                 VideoEdlRevisionAuthor.Baseline,
                                 $"Added Clip {clip.ClipIndex}: {clip.Title}",
                                 edlJson,
-                                validation.EstimatedDurationSeconds);
+                                validation.EstimatedDurationSeconds,
+                                primary.Id);
 
                             _db.VideoEdlRevisions.Add(revision);
-                            project.ApplyEdlRevision(edlJson, nextRev);
+                            primary.ApplyEdlRevision(edlJson, nextRev);
+                            project.SyncFromPrimaryVersion(primary);
                         }
                     }
                 }

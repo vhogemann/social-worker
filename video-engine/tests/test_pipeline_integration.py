@@ -474,3 +474,115 @@ def test_render_with_burned_in_word_highlight_captions_and_text_overlays(tmp_pat
     assert out_probe["width"] == 1080
     assert out_probe["height"] == 1920
     assert out_probe["hasAudio"] is True
+
+
+def test_multi_version_renders_from_same_source(tmp_path, monkeypatch):
+    monkeypatch.setenv("VIDEOS_DIR", str(tmp_path))
+    monkeypatch.setenv("FFMPEG_ENCODER", "cpu")
+
+    raw_rel = "projects/multi-ver/raw.mp4"
+    main_out_rel = "projects/multi-ver/versions/main/output.mp4"
+    short_out_rel = "projects/multi-ver/versions/short1/output.mp4"
+
+    raw_path = tmp_path / raw_rel
+    raw_path.parent.mkdir(parents=True, exist_ok=True)
+
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=duration=5.0:size=640x360:rate=30",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=44100:duration=5.0",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            str(raw_path),
+        ],
+        check=True,
+        capture_output=True,
+    )
+
+    from app.main import app
+
+    client = TestClient(app)
+
+    main_resp = client.post(
+        "/render",
+        json={
+            "sourceFilePath": raw_rel,
+            "outputFilePath": main_out_rel,
+            "jobId": "job-multi-main",
+            "encoderOverride": "cpu",
+            "edl": {
+                "aspectRatio": "16:9",
+                "framingMode": "crop",
+                "segments": [{"id": "seg_01", "sourceStart": 0.0, "sourceEnd": 4.2}],
+                "overlays": [],
+            },
+        },
+    )
+    assert main_resp.status_code == 202, main_resp.text
+
+    short_resp = client.post(
+        "/render",
+        json={
+            "sourceFilePath": raw_rel,
+            "outputFilePath": short_out_rel,
+            "jobId": "job-multi-short1",
+            "encoderOverride": "cpu",
+            "captionCues": [
+                {
+                    "index": 0,
+                    "start": 0.1,
+                    "end": 1.6,
+                    "text": "Short Highlight",
+                    "words": [
+                        {"word": "Short", "start": 0.1, "end": 0.8},
+                        {"word": "Highlight", "start": 0.9, "end": 1.6},
+                    ],
+                }
+            ],
+            "edl": {
+                "aspectRatio": "9:16",
+                "framingMode": "crop",
+                "segments": [{"id": "seg_01", "sourceStart": 1.5, "sourceEnd": 3.5}],
+                "overlays": [],
+                "captions": {
+                    "enabled": True,
+                    "style": "word_highlight",
+                    "position": "bottom",
+                    "maxWordsPerCue": 3,
+                },
+            },
+        },
+    )
+    assert short_resp.status_code == 202, short_resp.text
+
+    main_job = _poll_until_done(client, main_resp.json()["jobId"])
+    short_job = _poll_until_done(client, short_resp.json()["jobId"])
+    assert main_job["status"] == "completed", main_job
+    assert short_job["status"] == "completed", short_job
+
+    assert (tmp_path / main_out_rel).exists()
+    assert (tmp_path / short_out_rel).exists()
+
+    main_probe = client.post("/probe", json={"filePath": main_out_rel}).json()
+    assert main_probe["width"] == 1920
+    assert main_probe["height"] == 1080
+    assert 3.8 <= main_probe["duration"] <= 4.6
+
+    short_probe = client.post("/probe", json={"filePath": short_out_rel}).json()
+    assert short_probe["width"] == 1080
+    assert short_probe["height"] == 1920
+    assert 1.6 <= short_probe["duration"] <= 2.4

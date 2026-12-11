@@ -28,7 +28,8 @@ public sealed record ManageTextOverlaysArgs(
     Guid? ProjectId = null,
     string? OverlayId = null,
     TextOverlayInputArgs? Overlay = null,
-    string? Summary = null);
+    string? Summary = null,
+    Guid? VersionId = null);
 
 public sealed class ManageTextOverlaysTool : AgentToolBase<ManageTextOverlaysArgs, object>
 {
@@ -39,6 +40,7 @@ public sealed class ManageTextOverlaysTool : AgentToolBase<ManageTextOverlaysArg
       "required": ["action"],
       "properties": {
         "projectId": { "type": "string", "description": "Optional video project UUID (defaults to current project context)." },
+        "versionId": { "type": "string", "description": "Optional video version UUID (defaults to active version in chat context or primary Main Edit)." },
         "action": { "type": "string", "enum": ["add", "update", "remove", "clear"], "description": "Operation to perform on custom text overlays." },
         "overlayId": { "type": "string", "description": "Target text overlay ID for update/remove actions." },
         "overlay": {
@@ -84,15 +86,24 @@ public sealed class ManageTextOverlaysTool : AgentToolBase<ManageTextOverlaysArg
         var project = await _db.VideoProjects
             .Include(p => p.SourceClips)
             .Include(p => p.VisualAssets)
+            .Include(p => p.Versions)
             .FirstOrDefaultAsync(p => p.Id == projectId && p.UserId == context.UserId, context.CancellationToken)
             ?? throw new InvalidOperationException($"Video project '{projectId}' not found.");
 
-        if (string.IsNullOrWhiteSpace(project.CurrentEdlJson))
+        var version = await VideoToolSchemaHelper.ResolveTargetVersionAsync(
+            _db,
+            project,
+            args.VersionId,
+            context,
+            persistIfCreated: true,
+            context.CancellationToken);
+
+        if (string.IsNullOrWhiteSpace(version.CurrentEdlJson))
         {
-            throw new InvalidOperationException("Project does not have an active EDL yet.");
+            throw new InvalidOperationException("Version does not have an active EDL yet.");
         }
 
-        var existingEdl = JsonSerializer.Deserialize<VideoEdl>(project.CurrentEdlJson, JsonOptions)
+        var existingEdl = JsonSerializer.Deserialize<VideoEdl>(version.CurrentEdlJson, JsonOptions)
             ?? throw new InvalidOperationException("Current EDL could not be deserialized.");
 
         var list = (existingEdl.TextOverlays ?? []).ToList();
@@ -210,12 +221,7 @@ public sealed class ManageTextOverlaysTool : AgentToolBase<ManageTextOverlaysArg
             throw new InvalidOperationException("Text overlay failed validation: " + string.Join("; ", validation.Errors));
         }
 
-        var maxRev = await _db.VideoEdlRevisions
-            .Where(r => r.ProjectId == project.Id)
-            .Select(r => (int?)r.RevisionNumber)
-            .MaxAsync(context.CancellationToken);
-
-        var nextRevision = (maxRev ?? 0) + 1;
+        var nextRevision = await VideoToolSchemaHelper.GetNextVersionRevisionNumberAsync(_db, version, context.CancellationToken);
         var edlJson = JsonSerializer.Serialize(updatedEdl, JsonOptions);
         var summary = string.IsNullOrWhiteSpace(args.Summary) ? defaultSummary : args.Summary.Trim();
 
@@ -225,15 +231,21 @@ public sealed class ManageTextOverlaysTool : AgentToolBase<ManageTextOverlaysArg
             VideoEdlRevisionAuthor.Agent,
             summary,
             edlJson,
-            validation.EstimatedDurationSeconds);
+            validation.EstimatedDurationSeconds,
+            version.Id);
 
         _db.VideoEdlRevisions.Add(revision);
-        project.ApplyEdlRevision(edlJson, nextRevision);
+        version.ApplyEdlRevision(edlJson, nextRevision);
+        if (version.IsPrimary)
+        {
+            project.SyncFromPrimaryVersion(version);
+        }
         await _db.SaveChangesAsync(context.CancellationToken);
 
         return new
         {
             projectId = project.Id,
+            versionId = version.Id,
             revisionNumber = nextRevision,
             textOverlayCount = list.Count,
             textOverlays = list,

@@ -335,6 +335,215 @@ public class VideoPipelineHandlersTests
     }
 
     [Fact]
+    public async Task VideoIngestTaskHandler_AdditionalClip_UpdatesPrimaryOnlyWithoutTouchingDerivedVersions()
+    {
+        await using var testDb = await SqliteTestDb.CreateAsync();
+        using var workspace = new TempVideoWorkspace();
+        var options = Options.Create(new VideoStudioOptions
+        {
+            VideosRootPath = workspace.VideosRoot,
+            TranscriptsRootPath = workspace.TranscriptsRoot
+        });
+
+        var userId = Guid.NewGuid();
+        var project = VideoProject.Create(userId, "Multi Version Ingest");
+        var clip1 = VideoSourceClip.Create(project.Id, 1, "Clip 1");
+        clip1.MarkRawUploaded($"projects/{project.Id:D}/clips/{clip1.Id:D}/raw.mp4");
+        clip1.ApplyAnalysisResults(10.0, 1920, 1080, 30.0, $"projects/{project.Id:D}/clips/{clip1.Id:D}/audio.wav", $"projects/{project.Id:D}/clips/{clip1.Id:D}/proxy.mp4", "[]", "[]");
+        clip1.MarkReady($"projects/{project.Id:D}/clips/{clip1.Id:D}/transcript.json");
+
+        var initialEdl = new VideoEdl
+        {
+            Segments = [new VideoEdlSegment { Id = "seg_01", ClipId = clip1.Id, SourceStart = 0.0, SourceEnd = 8.0 }]
+        };
+        var initialEdlJson = JsonSerializer.Serialize(initialEdl, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        project.MarkRawUploaded(clip1.RawVideoPath!);
+        project.ApplyAnalysisResults(10.0, 1920, 1080, 30.0, clip1.AudioPath!, clip1.ProxyVideoPath!, "[]", "[]");
+        project.ApplyTranscriptAndInitialEdl(clip1.TranscriptPath!, "en", initialEdlJson, 1);
+
+        var primary = VideoProjectVersion.CreatePrimaryFromProject(project);
+        var derived = VideoProjectVersion.Create(
+            project.Id,
+            versionIndex: 2,
+            title: "Derived Short",
+            kind: VideoVersionKind.Short,
+            aspectRatio: VideoAspectRatio.Portrait9x16,
+            framingMode: VideoFramingMode.Crop,
+            targetDurationSeconds: 30,
+            sourceVersionId: primary.Id,
+            sourceEdlRevision: 1);
+        derived.ApplyEdlRevision(initialEdlJson, 1);
+
+        var clip2 = VideoSourceClip.Create(project.Id, 2, "Clip 2");
+        clip2.MarkRawUploaded($"projects/{project.Id:D}/clips/{clip2.Id:D}/raw.mp4");
+
+        testDb.Db.VideoProjects.Add(project);
+        testDb.Db.VideoProjectVersions.AddRange(primary, derived);
+        testDb.Db.VideoSourceClips.AddRange(clip1, clip2);
+        testDb.Db.VideoEdlRevisions.AddRange(
+            VideoEdlRevision.Create(project.Id, 1, VideoEdlRevisionAuthor.Baseline, "Baseline", initialEdlJson, 8.0, primary.Id),
+            VideoEdlRevision.Create(project.Id, 1, VideoEdlRevisionAuthor.User, "Derived", initialEdlJson, 8.0, derived.Id));
+        await testDb.Db.SaveChangesAsync();
+
+        var clip2TranscriptRel = $"projects/{project.Id:D}/clips/{clip2.Id:D}/transcript.json";
+        var clip2TranscriptFull = Path.Combine(workspace.TranscriptsRoot, "projects", project.Id.ToString("D"), "clips", clip2.Id.ToString("D"), "transcript.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(clip2TranscriptFull)!);
+        await File.WriteAllTextAsync(clip2TranscriptFull, JsonSerializer.Serialize(new TranscriptDocumentDto(
+            clip2TranscriptRel,
+            "en",
+            6.0,
+            "Bonus segment content.",
+            [new TranscriptSegmentDto(0, 0.2, 5.0, "Bonus segment content.", [])])));
+
+        var fakeEngine = new FakeVideoEngineClient
+        {
+            AnalyzeResponse = new VideoEngineAnalyzeResponse(
+                new VideoEngineProbeResponse(6.0, 1920, 1080, 30.0, 0, true, "h264", 4_000_000),
+                $"projects/{project.Id:D}/clips/{clip2.Id:D}/audio.wav",
+                $"projects/{project.Id:D}/clips/{clip2.Id:D}/proxy.mp4",
+                [],
+                [])
+        };
+        var fakeTranscriber = new FakeTranscriberClient
+        {
+            Response = new TranscriberFileResponse("success", clip2TranscriptRel, 6.0, "en", null)
+        };
+
+        var handler = new VideoIngestTaskHandler(
+            testDb.Db,
+            fakeEngine,
+            fakeTranscriber,
+            new VideoBaselineEdlBuilder(options),
+            new VideoEdlValidator(),
+            options,
+            NullLogger<VideoIngestTaskHandler>.Instance);
+
+        var result = await handler.ExecuteAsync(new VideoIngestTaskPayload(project.Id, clip2.Id), new FakeTaskExecutionContext(), CancellationToken.None);
+        Assert.Equal(TaskOutcome.Success, result.Outcome);
+
+        var reloadedPrimary = await testDb.Db.VideoProjectVersions.FirstAsync(v => v.Id == primary.Id);
+        var reloadedDerived = await testDb.Db.VideoProjectVersions.FirstAsync(v => v.Id == derived.Id);
+
+        Assert.Equal(2, reloadedPrimary.CurrentEdlRevision);
+        var primaryEdl = JsonSerializer.Deserialize<VideoEdl>(reloadedPrimary.CurrentEdlJson!, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        Assert.Contains(primaryEdl.Segments, s => s.ClipId == clip2.Id);
+
+        Assert.Equal(1, reloadedDerived.CurrentEdlRevision);
+        var derivedEdl = JsonSerializer.Deserialize<VideoEdl>(reloadedDerived.CurrentEdlJson!, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        Assert.DoesNotContain(derivedEdl.Segments, s => s.ClipId == clip2.Id);
+    }
+
+    [Fact]
+    public async Task VideoRenderTaskHandler_NonPrimaryVersion_WritesVersionedOutputAndSrtAndDedupsWorkflowReady()
+    {
+        await using var testDb = await SqliteTestDb.CreateAsync();
+        using var workspace = new TempVideoWorkspace();
+        var options = Options.Create(new VideoStudioOptions
+        {
+            VideosRootPath = workspace.VideosRoot,
+            TranscriptsRootPath = workspace.TranscriptsRoot
+        });
+        var queue = new FakeBackgroundTaskQueue();
+        var userId = Guid.NewGuid();
+        var project = VideoProject.Create(userId, "Multi Version Render");
+
+        var transcriptRel = $"projects/{project.Id:D}/transcript.json";
+        var transcriptFull = Path.Combine(workspace.TranscriptsRoot, "projects", project.Id.ToString("D"), "transcript.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(transcriptFull)!);
+        await File.WriteAllTextAsync(transcriptFull, JsonSerializer.Serialize(new TranscriptDocumentDto(
+            transcriptRel,
+            "en",
+            12.0,
+            "Fast intro hook right here.",
+            [new TranscriptSegmentDto(0, 0.0, 4.0, "Fast intro hook right here.", [])])));
+
+        var mainEdlJson = JsonSerializer.Serialize(new VideoEdl
+        {
+            AspectRatio = "16:9",
+            Segments = [new VideoEdlSegment { Id = "seg_01", SourceStart = 0.0, SourceEnd = 10.0 }]
+        }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+        var shortEdlJson = JsonSerializer.Serialize(new VideoEdl
+        {
+            AspectRatio = "9:16",
+            FramingMode = "crop",
+            Segments = [new VideoEdlSegment { Id = "seg_01", SourceStart = 0.0, SourceEnd = 4.0 }],
+            Captions = new VideoEdlCaptionSettings { Enabled = true, Style = "word_highlight", Position = "bottom", MaxWordsPerCue = 3 }
+        }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+        project.MarkRawUploaded($"projects/{project.Id:D}/raw.mp4");
+        project.ApplyAnalysisResults(12.0, 1920, 1080, 30.0, "a.wav", "p.mp4", "[]", "[]");
+        project.ApplyTranscriptAndInitialEdl(transcriptRel, "en", mainEdlJson, 1);
+
+        var primary = VideoProjectVersion.CreatePrimaryFromProject(project);
+        var primaryOutputRel = $"projects/{project.Id:D}/versions/{primary.Id:D}/output.mp4";
+        primary.MarkRendered(primaryOutputRel, 10.0, 1, "libx264");
+
+        var shortVersion = VideoProjectVersion.Create(
+            project.Id,
+            versionIndex: 2,
+            title: "Hook Short",
+            kind: VideoVersionKind.Short,
+            aspectRatio: VideoAspectRatio.Portrait9x16,
+            framingMode: VideoFramingMode.Crop,
+            targetDurationSeconds: 30,
+            sourceVersionId: primary.Id,
+            sourceEdlRevision: 1);
+        shortVersion.ApplyEdlRevision(shortEdlJson, 2);
+
+        testDb.Db.VideoProjects.Add(project);
+        testDb.Db.VideoProjectVersions.AddRange(primary, shortVersion);
+        testDb.Db.VideoEdlRevisions.Add(VideoEdlRevision.Create(project.Id, 2, VideoEdlRevisionAuthor.User, "Short cut", shortEdlJson, 4.0, shortVersion.Id));
+        await testDb.Db.SaveChangesAsync();
+
+        var expectedShortOutRel = $"projects/{project.Id:D}/versions/{shortVersion.Id:D}/output.mp4";
+        var fakeEngine = new FakeVideoEngineClient
+        {
+            RenderStatuses = new Queue<VideoEngineRenderStatusResponse>(
+            [
+                new VideoEngineRenderStatusResponse("job_short", "completed", 100, "libx264", expectedShortOutRel, 4.0, null)
+            ])
+        };
+
+        var handler = new VideoRenderTaskHandler(
+            testDb.Db,
+            fakeEngine,
+            new VideoEdlValidator(),
+            queue,
+            NullLogger<VideoRenderTaskHandler>.Instance,
+            packageBuilder: new VideoPackageBuilder(options, NullLogger<VideoPackageBuilder>.Instance),
+            captionBuilder: new VideoCaptionBuilder(),
+            studioOptions: options);
+
+        var result = await handler.ExecuteAsync(
+            new VideoRenderTaskPayload(project.Id, RevisionNumber: 2, VersionId: shortVersion.Id),
+            new FakeTaskExecutionContext(),
+            CancellationToken.None);
+
+        Assert.Equal(TaskOutcome.Success, result.Outcome);
+        Assert.NotNull(fakeEngine.LastRenderRequest);
+        Assert.Equal(expectedShortOutRel, fakeEngine.LastRenderRequest!.OutputFilePath);
+
+        var shortSrtFull = Path.Combine(workspace.VideosRoot, "projects", project.Id.ToString("D"), "versions", shortVersion.Id.ToString("D"), "output.srt");
+        Assert.True(File.Exists(shortSrtFull));
+
+        var reloadedPrimary = await testDb.Db.VideoProjectVersions.FirstAsync(v => v.Id == primary.Id);
+        var reloadedShort = await testDb.Db.VideoProjectVersions.FirstAsync(v => v.Id == shortVersion.Id);
+        Assert.Equal(primaryOutputRel, reloadedPrimary.OutputVideoPath);
+        Assert.Equal(expectedShortOutRel, reloadedShort.OutputVideoPath);
+        Assert.Equal(2, reloadedShort.RenderedEdlRevision);
+
+        var readyJob = Assert.Single(queue.Enqueued, e => e.TaskType == VideoRenderTaskHandler.WorkflowVideoReadyTaskType);
+        Assert.Equal($"{VideoRenderTaskHandler.WorkflowVideoReadyTaskType}:{project.Id:D}:{shortVersion.Id:D}", readyJob.Options?.DeduplicationKey);
+        var readyPayload = Assert.IsType<WorkflowVideoReadyPayload>(readyJob.Payload);
+        Assert.Equal(shortVersion.Id, readyPayload.VersionId);
+        Assert.Equal("Hook Short", readyPayload.VersionTitle);
+        Assert.Equal("Portrait9x16", readyPayload.AspectRatio);
+        Assert.Equal("Short", readyPayload.VersionKind);
+        Assert.False(readyPayload.IsPrimary);
+    }
+
+    [Fact]
     public async Task VideoRenderTaskHandler_PopulatesSourceClipsMapForMultiClipEdl()
     {
         await using var testDb = await SqliteTestDb.CreateAsync();
@@ -476,7 +685,7 @@ public class VideoPipelineHandlersTests
         Assert.Single(fakeEngine.LastRenderRequest.CaptionCues!);
         Assert.Equal("Captions make videos clear.", fakeEngine.LastRenderRequest.CaptionCues![0].Text);
 
-        var srtFull = Path.Combine(workspace.VideosRoot, "projects", project.Id.ToString("D"), "output.srt");
+        var srtFull = Path.Combine(workspace.VideosRoot, "projects", project.Id.ToString("D"), "versions", project.Id.ToString("D"), "output.srt");
         Assert.True(File.Exists(srtFull));
         var srtContent = await File.ReadAllTextAsync(srtFull);
         Assert.Contains("Captions make videos clear.", srtContent);

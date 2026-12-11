@@ -25,6 +25,7 @@ import {
 export interface AddLinkCardDialogProps {
   open: boolean;
   projectId: string;
+  versionId?: string | null;
   hasEdl: boolean;
   onClose: () => void;
   onCreated: (
@@ -36,6 +37,7 @@ export interface AddLinkCardDialogProps {
 export const AddLinkCardDialog: React.FC<AddLinkCardDialogProps> = ({
   open,
   projectId,
+  versionId,
   hasEdl,
   onClose,
   onCreated,
@@ -112,6 +114,7 @@ export const AddLinkCardDialog: React.FC<AddLinkCardDialogProps> = ({
         imageUrl: imageUrl.trim() || null,
         layout,
         theme,
+        versionId: versionId ?? null,
       });
       onCreated(asset, { placeOnTimeline: hasEdl && placeOnTimeline, layout });
       setUrl("");

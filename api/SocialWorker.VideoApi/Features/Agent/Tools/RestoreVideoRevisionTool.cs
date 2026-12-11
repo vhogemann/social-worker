@@ -6,7 +6,8 @@ namespace SocialWorker.VideoApi.Features.Agent.Tools;
 
 public sealed record RestoreVideoRevisionArgs(
     int RevisionNumber,
-    Guid? ProjectId = null);
+    Guid? ProjectId = null,
+    Guid? VersionId = null);
 
 public sealed class RestoreVideoRevisionTool : AgentToolBase<RestoreVideoRevisionArgs, object>
 {
@@ -16,16 +17,19 @@ public sealed class RestoreVideoRevisionTool : AgentToolBase<RestoreVideoRevisio
       "required": ["revisionNumber"],
       "properties": {
         "projectId": { "type": "string", "description": "Optional video project UUID (defaults to current project context)." },
+        "versionId": { "type": "string", "description": "Optional video version UUID (defaults to active version in chat context or primary Main Edit)." },
         "revisionNumber": { "type": "integer", "minimum": 1, "description": "The prior revisionNumber from list_video_revisions to restore non-destructively as a new revision." }
       }
     }
     """);
 
     private readonly IVideoProjectService _projectService;
+    private readonly IVideoVersionService? _versionService;
 
-    public RestoreVideoRevisionTool(IVideoProjectService projectService)
+    public RestoreVideoRevisionTool(IVideoProjectService projectService, IVideoVersionService? versionService = null)
     {
         _projectService = projectService;
+        _versionService = versionService;
     }
 
     public override string Name => "restore_video_revision";
@@ -40,12 +44,20 @@ public sealed class RestoreVideoRevisionTool : AgentToolBase<RestoreVideoRevisio
         }
 
         var projectId = VideoToolSchemaHelper.ResolveProjectId(args.ProjectId, context);
+        var versionId = VideoToolSchemaHelper.ResolveVersionId(args.VersionId, context);
 
-        var result = await _projectService.RestoreRevisionAsync(
-            context.UserId,
-            projectId,
-            args.RevisionNumber,
-            context.CancellationToken);
+        var result = _versionService is not null
+            ? await _versionService.RestoreRevisionAsync(
+                context.UserId,
+                projectId,
+                versionId,
+                args.RevisionNumber,
+                context.CancellationToken)
+            : await _projectService.RestoreRevisionAsync(
+                context.UserId,
+                projectId,
+                args.RevisionNumber,
+                context.CancellationToken);
 
         if (!result.IsSuccess || result.Value is null)
         {

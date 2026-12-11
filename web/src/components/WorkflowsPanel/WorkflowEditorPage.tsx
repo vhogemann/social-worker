@@ -95,6 +95,8 @@ export const WorkflowEditorPage: React.FC = () => {
   const [lookbackDays, setLookbackDays] = useState(7);
   const [videoStudioRequiredTags, setVideoStudioRequiredTags] = useState("");
   const [videoStudioAttachAssets, setVideoStudioAttachAssets] = useState(true);
+  const [videoStudioAllowedAspectRatios, setVideoStudioAllowedAspectRatios] = useState<string[]>([]);
+  const [videoStudioAllowedVersionKinds, setVideoStudioAllowedVersionKinds] = useState<string[]>([]);
   const [destinations, setDestinations] = useState<WorkflowDestinationItem[]>([]);
   const [workflowScheduleId, setWorkflowScheduleId] = useState<string | null>(null);
   const [minRelevanceScore, setMinRelevanceScore] = useState<number>(7);
@@ -140,15 +142,21 @@ export const WorkflowEditorPage: React.FC = () => {
             setSourceKind("VideoStudio");
             let reqTags = "";
             let attachAssets = true;
+            let allowedAspects: string[] = [];
+            let allowedKinds: string[] = [];
             if (videoSource.configurationJson) {
               try {
                 const parsed = JSON.parse(videoSource.configurationJson);
                 if (Array.isArray(parsed.requiredTags)) reqTags = parsed.requiredTags.join(", ");
                 if (typeof parsed.attachVisualAssets === "boolean") attachAssets = parsed.attachVisualAssets;
+                if (Array.isArray(parsed.allowedAspectRatios)) allowedAspects = parsed.allowedAspectRatios;
+                if (Array.isArray(parsed.allowedVersionKinds)) allowedKinds = parsed.allowedVersionKinds;
               } catch {}
             }
             setVideoStudioRequiredTags(reqTags);
             setVideoStudioAttachAssets(attachAssets);
+            setVideoStudioAllowedAspectRatios(allowedAspects);
+            setVideoStudioAllowedVersionKinds(allowedKinds);
             setSelectedFeedIds([]);
             setSelectedSourceWorkflowIds([]);
             setLookbackDays(7);
@@ -327,7 +335,9 @@ export const WorkflowEditorPage: React.FC = () => {
             kind: "VideoStudio" as const,
             configurationJson: JSON.stringify({
               requiredTags: requiredTags.length > 0 ? requiredTags : null,
-              attachVisualAssets: videoStudioAttachAssets
+              attachVisualAssets: videoStudioAttachAssets,
+              allowedAspectRatios: videoStudioAllowedAspectRatios.length > 0 ? videoStudioAllowedAspectRatios : null,
+              allowedVersionKinds: videoStudioAllowedVersionKinds.length > 0 ? videoStudioAllowedVersionKinds : null
             })
           }
         ];
@@ -631,6 +641,18 @@ export const WorkflowEditorPage: React.FC = () => {
                 onVideoStudioRequiredTagsChange={setVideoStudioRequiredTags}
                 videoStudioAttachAssets={videoStudioAttachAssets}
                 onVideoStudioAttachAssetsChange={setVideoStudioAttachAssets}
+                videoStudioAllowedAspectRatios={videoStudioAllowedAspectRatios}
+                onToggleVideoStudioAspectRatio={(ratio) =>
+                  setVideoStudioAllowedAspectRatios((prev) =>
+                    prev.includes(ratio) ? prev.filter((r) => r !== ratio) : [...prev, ratio]
+                  )
+                }
+                videoStudioAllowedVersionKinds={videoStudioAllowedVersionKinds}
+                onToggleVideoStudioVersionKind={(kind) =>
+                  setVideoStudioAllowedVersionKinds((prev) =>
+                    prev.includes(kind) ? prev.filter((k) => k !== kind) : [...prev, kind]
+                  )
+                }
               />
             )}
 

@@ -170,4 +170,48 @@ describe("WorkflowSourcesSelector", () => {
     fireEvent.change(screen.getByLabelText(/lookback window/i), { target: { value: "30" } });
     expect(handleLookbackChange).toHaveBeenCalledWith(30);
   });
+
+  it("toggles VideoStudio aspect ratio and version kind filter checkboxes", () => {
+    const handleToggleAspect = vi.fn();
+    const handleToggleKind = vi.fn();
+
+    render(
+      <WorkflowSourcesSelector
+        sourceKind="VideoStudio"
+        onSourceKindChange={vi.fn()}
+        availableFeeds={mockFeeds}
+        selectedFeedIds={[]}
+        onToggleFeed={vi.fn()}
+        availableWorkflows={mockWorkflows}
+        selectedSourceWorkflowIds={[]}
+        onToggleSourceWorkflow={vi.fn()}
+        lookbackDays={7}
+        onLookbackDaysChange={vi.fn()}
+        videoStudioRequiredTags="launch"
+        onVideoStudioRequiredTagsChange={vi.fn()}
+        videoStudioAttachAssets={true}
+        onVideoStudioAttachAssetsChange={vi.fn()}
+        videoStudioAllowedAspectRatios={["Portrait9x16"]}
+        onToggleVideoStudioAspectRatio={handleToggleAspect}
+        videoStudioAllowedVersionKinds={["Short"]}
+        onToggleVideoStudioVersionKind={handleToggleKind}
+      />
+    );
+
+    const landscapeCheckbox = screen.getByTestId("video-studio-aspect-Landscape16x9") as HTMLInputElement;
+    const portraitCheckbox = screen.getByTestId("video-studio-aspect-Portrait9x16") as HTMLInputElement;
+    expect(landscapeCheckbox.checked).toBe(false);
+    expect(portraitCheckbox.checked).toBe(true);
+
+    fireEvent.click(landscapeCheckbox);
+    expect(handleToggleAspect).toHaveBeenCalledWith("Landscape16x9");
+
+    const mainKindCheckbox = screen.getByTestId("video-studio-kind-Main") as HTMLInputElement;
+    const shortKindCheckbox = screen.getByTestId("video-studio-kind-Short") as HTMLInputElement;
+    expect(mainKindCheckbox.checked).toBe(false);
+    expect(shortKindCheckbox.checked).toBe(true);
+
+    fireEvent.click(mainKindCheckbox);
+    expect(handleToggleKind).toHaveBeenCalledWith("Main");
+  });
 });

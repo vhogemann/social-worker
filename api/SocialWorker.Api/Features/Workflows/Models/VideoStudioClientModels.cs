@@ -16,7 +16,12 @@ public sealed record VideoStudioRenderedProjectDto(
     string? OutputVideoPath,
     double? OutputDurationSeconds,
     IReadOnlyList<string> Tags,
-    DateTime? CompletedAt);
+    DateTime? CompletedAt,
+    Guid? VersionId = null,
+    string? VersionTitle = null,
+    string? AspectRatio = null,
+    string? VersionKind = null,
+    bool IsPrimary = true);
 
 public sealed record VideoStudioPackageAssetDto(
     Guid AssetId,
@@ -45,15 +50,27 @@ public sealed record VideoStudioPackageDto(
     string? OutputVideoPath,
     double? OutputDurationSeconds,
     string? ProxyVideoPath,
-    DateTime? CompletedAt);
+    DateTime? CompletedAt,
+    Guid? VersionId = null,
+    string? VersionTitle = null,
+    string? AspectRatio = null,
+    string? VersionKind = null,
+    bool IsPrimary = true);
 
 public sealed record VideoStudioSourceConfig(
     List<string>? RequiredTags = null,
-    bool AttachVisualAssets = true);
+    bool AttachVisualAssets = true,
+    List<string>? AllowedAspectRatios = null,
+    List<string>? AllowedVersionKinds = null);
 
 public sealed record WorkflowVideoReadyPayload(
     Guid VideoProjectId,
     Guid UserId,
     string Title,
     string? OutputVideoPath,
-    double? OutputDurationSeconds);
+    double? OutputDurationSeconds,
+    Guid? VersionId = null,
+    string? VersionTitle = null,
+    string? AspectRatio = null,
+    string? VersionKind = null,
+    bool IsPrimary = true);

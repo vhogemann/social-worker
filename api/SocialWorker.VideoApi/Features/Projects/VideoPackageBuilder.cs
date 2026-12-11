@@ -11,6 +11,8 @@ public interface IVideoPackageBuilder
     Task<TranscriptDocumentDto?> LoadTranscriptAsync(VideoProject project, CancellationToken ct = default);
     Task<TranscriptDocumentDto?> LoadTranscriptByPathAsync(string? transcriptPath, CancellationToken ct = default);
     Task<VideoPackageDto> BuildPackageAsync(VideoProject project, CancellationToken ct = default);
+    Task<VideoPackageDto> BuildPackageAsync(VideoProject project, VideoProjectVersion? version, CancellationToken ct = default)
+        => BuildPackageAsync(project, ct);
 }
 
 public sealed class VideoPackageBuilder : IVideoPackageBuilder
@@ -56,9 +58,17 @@ public sealed class VideoPackageBuilder : IVideoPackageBuilder
         }
     }
 
-    public async Task<VideoPackageDto> BuildPackageAsync(VideoProject project, CancellationToken ct = default)
+    public Task<VideoPackageDto> BuildPackageAsync(VideoProject project, CancellationToken ct = default)
+        => BuildPackageAsync(project, null, ct);
+
+    public async Task<VideoPackageDto> BuildPackageAsync(
+        VideoProject project,
+        VideoProjectVersion? version,
+        CancellationToken ct = default)
     {
         var transcript = await LoadTranscriptAsync(project, ct);
+        var activeEdlJson = version?.CurrentEdlJson ?? project.CurrentEdlJson;
+        var edl = TryDeserializeEdl(activeEdlJson);
 
         if (project.SourceClips.Count > 0)
         {
@@ -74,7 +84,6 @@ public sealed class VideoPackageBuilder : IVideoPackageBuilder
 
             if (clipTranscripts.Count > 0)
             {
-                var edl = TryDeserializeEdl(project.CurrentEdlJson);
                 if (edl is not null && edl.Segments.Count > 0)
                 {
                     var orderedSegments = new List<TranscriptSegmentDto>();
@@ -112,7 +121,7 @@ public sealed class VideoPackageBuilder : IVideoPackageBuilder
                         timelineCursor += segDur;
                     }
 
-                    if (orderedTexts.Count > 0)
+                    if (orderedTexts.Count > 0 || (version is not null && !version.IsPrimary))
                     {
                         transcript = new TranscriptDocumentDto(
                             project.TranscriptPath,
@@ -161,8 +170,58 @@ public sealed class VideoPackageBuilder : IVideoPackageBuilder
                 }
             }
         }
+        else if (transcript is not null && edl is not null && edl.Segments.Count > 0 && version is not null && !version.IsPrimary)
+        {
+            var orderedSegments = new List<TranscriptSegmentDto>();
+            var orderedTexts = new List<string>();
+            double timelineCursor = 0;
 
-        var assets = project.VisualAssets
+            foreach (var seg in edl.Segments)
+            {
+                var segDur = Math.Max(0, seg.SourceEnd - seg.SourceStart);
+                foreach (var line in transcript.Segments)
+                {
+                    if (line.End > seg.SourceStart + 0.05 && line.Start < seg.SourceEnd - 0.05)
+                    {
+                        var text = line.Text.Trim();
+                        if (!string.IsNullOrEmpty(text))
+                        {
+                            orderedTexts.Add(text);
+                        }
+                        var offsetStart = Math.Max(0, line.Start - seg.SourceStart);
+                        var offsetEnd = Math.Min(segDur, line.End - seg.SourceStart);
+                        orderedSegments.Add(new TranscriptSegmentDto(
+                            orderedSegments.Count,
+                            Math.Round(timelineCursor + offsetStart, 3),
+                            Math.Round(timelineCursor + Math.Max(offsetStart, offsetEnd), 3),
+                            line.Text,
+                            line.Words));
+                    }
+                }
+
+                timelineCursor += segDur;
+            }
+
+            transcript = new TranscriptDocumentDto(
+                transcript.FilePath,
+                transcript.Language,
+                Math.Round(timelineCursor, 3),
+                string.Join(" ", orderedTexts),
+                orderedSegments);
+        }
+
+        var referencedAssetIds = edl?.Overlays
+            .Where(o => o.MediaAssetId.HasValue)
+            .Select(o => o.MediaAssetId!.Value)
+            .ToHashSet() ?? [];
+
+        var filteredAssets = version is not null && !version.IsPrimary
+            ? project.VisualAssets.Where(a => referencedAssetIds.Contains(a.Id))
+            : (referencedAssetIds.Count > 0
+                ? project.VisualAssets.Where(a => referencedAssetIds.Contains(a.Id))
+                : project.VisualAssets);
+
+        var assets = filteredAssets
             .OrderBy(a => a.CreatedAt)
             .Select(a => new VideoPackageAssetDto(
                 a.Id,
@@ -173,13 +232,29 @@ public sealed class VideoPackageBuilder : IVideoPackageBuilder
                 a.Height))
             .ToList();
 
-        var resolvedOutputPath = string.IsNullOrWhiteSpace(project.OutputVideoPath)
+        var effectiveOutputPath = version is not null ? version.OutputVideoPath : project.OutputVideoPath;
+        var resolvedOutputPath = string.IsNullOrWhiteSpace(effectiveOutputPath)
             ? null
-            : VideoStoragePathHelper.ResolveSafePath(_options.VideosRootPath, project.OutputVideoPath);
+            : VideoStoragePathHelper.ResolveSafePath(_options.VideosRootPath, effectiveOutputPath);
 
         var resolvedProxyPath = string.IsNullOrWhiteSpace(project.ProxyVideoPath)
             ? null
             : VideoStoragePathHelper.ResolveSafePath(_options.VideosRootPath, project.ProxyVideoPath);
+
+        var mergedTags = version is not null
+            ? project.GetTags()
+                .Concat(version.GetTags())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList()
+            : project.GetTags();
+
+        var effectiveAspect = version?.AspectRatio ?? project.AspectRatio;
+        if (effectiveAspect == VideoAspectRatio.Auto)
+        {
+            effectiveAspect = edl?.AspectRatio == "9:16"
+                ? VideoAspectRatio.Portrait9x16
+                : VideoAspectRatio.Landscape16x9;
+        }
 
         return new VideoPackageDto(
             project.Id,
@@ -187,14 +262,19 @@ public sealed class VideoPackageBuilder : IVideoPackageBuilder
             project.Title,
             project.Status,
             project.Language,
-            project.GetTags(),
+            mergedTags,
             transcript?.Transcript ?? string.Empty,
             transcript?.Segments ?? [],
             assets,
             resolvedOutputPath,
-            project.OutputDurationSeconds,
+            version is not null ? version.OutputDurationSeconds : project.OutputDurationSeconds,
             resolvedProxyPath,
-            project.CompletedAt);
+            version is not null ? version.CompletedAt : project.CompletedAt,
+            version?.Id ?? project.Id,
+            version?.Title ?? "Main Edit",
+            effectiveAspect,
+            version?.Kind ?? VideoVersionKind.Main,
+            version?.IsPrimary ?? true);
     }
 
     private static VideoEdl? TryDeserializeEdl(string? json)

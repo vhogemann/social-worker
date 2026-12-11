@@ -291,6 +291,137 @@ public class VideoAgentToolsAndMcpTests
         Assert.Contains("AI Chips Benchmark 2026", linkCardCall.Content[0].Text);
     }
 
+    [Fact]
+    public async Task VersionTools_AndVisualAssetVersionContext_WorkViaMcpAndAgentExecutor()
+    {
+        await using var testDb = await SqliteTestDb.CreateAsync();
+        using var workspace = new TempVideoWorkspace();
+        var queue = new FakeBackgroundTaskQueue();
+        var options = Options.Create(new VideoStudioOptions
+        {
+            VideosRootPath = workspace.VideosRoot,
+            TranscriptsRootPath = workspace.TranscriptsRoot
+        });
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Auth:JwtSecret"] = "test-secret-key-for-signed-urls-32-chars"
+            })
+            .Build();
+        var signedUrls = new SignedMediaUrlService(config, options);
+        var edlValidator = new VideoEdlValidator();
+        var edlBuilder = new VideoBaselineEdlBuilder(options);
+        var edlDeriver = new VideoVersionEdlDeriver();
+        var packageBuilder = new VideoPackageBuilder(options, NullLogger<VideoPackageBuilder>.Instance);
+        var versionService = new VideoVersionService(
+            testDb.Db,
+            edlValidator,
+            edlBuilder,
+            edlDeriver,
+            packageBuilder,
+            signedUrls,
+            queue,
+            options,
+            NullLogger<VideoVersionService>.Instance);
+
+        var userId = Guid.NewGuid();
+        var project = VideoProject.Create(userId, "Version Tools Demo", aspectRatio: VideoAspectRatio.Landscape16x9);
+        var initialEdlJson = JsonSerializer.Serialize(new VideoEdl
+        {
+            AspectRatio = "16:9",
+            FramingMode = "crop",
+            TargetDurationSeconds = 120,
+            Segments = [new VideoEdlSegment { Id = "seg_01", SourceStart = 0, SourceEnd = 20, Label = "Intro" }]
+        }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        project.MarkRawUploaded($"projects/{project.Id:D}/raw.mp4");
+        project.ApplyAnalysisResults(20.0, 1920, 1080, 30.0, $"projects/{project.Id:D}/audio.wav", $"projects/{project.Id:D}/proxy.mp4", "[]", "[]");
+        project.ApplyTranscriptAndInitialEdl($"projects/{project.Id:D}/transcript.json", "en", initialEdlJson, 1);
+
+        var primary = VideoProjectVersion.CreatePrimaryFromProject(project);
+        testDb.Db.VideoProjects.Add(project);
+        testDb.Db.VideoProjectVersions.Add(primary);
+        testDb.Db.VideoEdlRevisions.Add(VideoEdlRevision.Create(project.Id, 1, VideoEdlRevisionAuthor.Baseline, "Baseline", initialEdlJson, 20.0, primary.Id));
+        await testDb.Db.SaveChangesAsync();
+
+        var fakeAssetService = new FakeVisualAssetService(testDb.Db, signedUrls);
+        var tools = new IAgentTool[]
+        {
+            new GetVideoStateTool(testDb.Db, packageBuilder, edlBuilder, signedUrls),
+            new ListVideoVersionsTool(versionService),
+            new CreateVideoVersionTool(versionService),
+            new UpdateVideoVersionTool(versionService),
+            new DeleteVideoVersionTool(versionService),
+            new GenerateVideoChartTool(fakeAssetService)
+        };
+
+        var executor = new AgentToolExecutor(tools, NullLogger<AgentToolExecutor>.Instance);
+        var mcpServer = new McpServer(new AgentToolMcpAdapter(tools, executor), logger: NullLogger<McpServer>.Instance);
+
+        var createCall = await CallMcpToolAsync(mcpServer, userId, "create_video_version", new
+        {
+            projectId = project.Id,
+            title = "Vertical Teaser",
+            kind = "Short",
+            aspectRatio = "9:16",
+            segmentIds = new[] { "seg_01" },
+            initialAssistantNote = "Pitched 9:16 teaser hook with word-highlight captions."
+        });
+        Assert.False(createCall.IsError);
+        var createdDoc = JsonDocument.Parse(createCall.Content[0].Text!);
+        var shortId = (createdDoc.RootElement.TryGetProperty("id", out var idProp)
+            ? idProp
+            : createdDoc.RootElement.GetProperty("Id")).GetGuid();
+
+        var shortEntity = await testDb.Db.VideoProjectVersions.FindAsync(shortId);
+        Assert.NotNull(shortEntity);
+        Assert.Contains("Pitched 9:16 teaser hook", shortEntity!.AgentMessagesJson);
+
+        var listCall = await CallMcpToolAsync(mcpServer, userId, "list_video_versions", new { projectId = project.Id });
+        Assert.False(listCall.IsError);
+        var listDoc = JsonDocument.Parse(listCall.Content[0].Text!);
+        Assert.Equal(2, listDoc.RootElement.GetProperty("versions").GetArrayLength());
+
+        var stateCall = await CallMcpToolAsync(mcpServer, userId, "get_video_state", new { projectId = project.Id, versionId = shortId });
+        Assert.False(stateCall.IsError);
+        var stateDoc = JsonDocument.Parse(stateCall.Content[0].Text!);
+        Assert.Equal(shortId, stateDoc.RootElement.GetProperty("activeVersionId").GetGuid());
+        Assert.Equal(2, stateDoc.RootElement.GetProperty("versions").GetArrayLength());
+
+        var updateCall = await CallMcpToolAsync(mcpServer, userId, "update_video_version", new
+        {
+            projectId = project.Id,
+            versionId = shortId,
+            title = "Vertical Teaser v2",
+            tags = new[] { "shorts", "teaser" }
+        });
+        Assert.False(updateCall.IsError);
+        Assert.Contains("Vertical Teaser v2", updateCall.Content[0].Text);
+
+        var chartCall = await CallMcpToolAsync(mcpServer, userId, "generate_video_chart", new
+        {
+            projectId = project.Id,
+            versionId = shortId,
+            type = "bar",
+            title = "Short Chart",
+            labels = new[] { "A", "B" },
+            datasets = new[] { new { label = "Latency", data = new[] { 10, 20 } } }
+        });
+        Assert.False(chartCall.IsError);
+        Assert.Equal(shortId, fakeAssetService.LastChartVersionId);
+
+        var deleteCall = await CallMcpToolAsync(mcpServer, userId, "delete_video_version", new
+        {
+            projectId = project.Id,
+            versionId = shortId
+        });
+        Assert.False(deleteCall.IsError);
+        Assert.Contains("\"deleted\":true", deleteCall.Content[0].Text);
+
+        var listAfterCall = await CallMcpToolAsync(mcpServer, userId, "list_video_versions", new { projectId = project.Id });
+        var listAfterDoc = JsonDocument.Parse(listAfterCall.Content[0].Text!);
+        Assert.Single(listAfterDoc.RootElement.GetProperty("versions").EnumerateArray());
+    }
+
     private static async Task<McpToolCallResult> CallMcpToolAsync(McpServer server, Guid userId, string toolName, object arguments)
     {
         var paramsElement = JsonSerializer.SerializeToElement(new { name = toolName, arguments });
@@ -301,10 +432,15 @@ public class VideoAgentToolsAndMcpTests
 
     private sealed class FakeVisualAssetService(SocialWorker.VideoApi.Data.VideoStudioDbContext db, ISignedMediaUrlService urls) : IVideoVisualAssetService
     {
+        public Guid? LastChartVersionId { get; private set; }
+
         public IReadOnlyList<DatasourceDescriptor> ListChartDatasources() => [];
 
         public Task<VisualAssetOperationResult> GenerateChartAsync(Guid userId, Guid projectId, GenerateVideoChartRequest request, CancellationToken ct = default)
-            => CreateAsync(projectId, VideoVisualAssetKind.Chart, request.Title ?? "Chart", ct);
+        {
+            LastChartVersionId = request.VersionId;
+            return CreateAsync(projectId, VideoVisualAssetKind.Chart, request.Title ?? "Chart", ct);
+        }
 
         public Task<VisualAssetOperationResult> GenerateDiagramAsync(Guid userId, Guid projectId, GenerateVideoDiagramRequest request, CancellationToken ct = default)
             => CreateAsync(projectId, VideoVisualAssetKind.Diagram, request.Title ?? "Diagram", ct);

@@ -16,7 +16,8 @@ public sealed record GenerateVideoChartArgs(
     string? AspectRatio = null,
     bool CardStyle = true,
     ChartDatasourceSpec? Datasource = null,
-    Guid? ProjectId = null);
+    Guid? ProjectId = null,
+    Guid? VersionId = null);
 
 public sealed class GenerateVideoChartTool : AgentToolBase<GenerateVideoChartArgs, object>
 {
@@ -25,6 +26,7 @@ public sealed class GenerateVideoChartTool : AgentToolBase<GenerateVideoChartArg
       "type": "object",
       "properties": {
         "projectId": { "type": "string", "description": "Optional video project UUID (defaults to current project context)." },
+        "versionId": { "type": "string", "description": "Optional video version UUID (defaults to active version in chat context or primary Main Edit)." },
         "type": { "type": "string", "enum": ["line", "bar", "pie", "doughnut"] },
         "title": { "type": "string" },
         "subtitle": { "type": "string" },
@@ -74,6 +76,7 @@ public sealed class GenerateVideoChartTool : AgentToolBase<GenerateVideoChartArg
     public override async Task<object> ExecuteAsync(GenerateVideoChartArgs args, AgentToolContext context)
     {
         var projectId = VideoToolSchemaHelper.ResolveProjectId(args.ProjectId, context);
+        var versionId = VideoToolSchemaHelper.ResolveVersionId(args.VersionId, context);
 
         var result = await _assetService.GenerateChartAsync(
             context.UserId,
@@ -87,7 +90,8 @@ public sealed class GenerateVideoChartTool : AgentToolBase<GenerateVideoChartArg
                 Theme: args.Theme,
                 AspectRatio: args.AspectRatio,
                 CardStyle: args.CardStyle,
-                Datasource: args.Datasource),
+                Datasource: args.Datasource,
+                VersionId: versionId),
             context.CancellationToken);
 
         if (!result.IsSuccess || result.Asset is null)

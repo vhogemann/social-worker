@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using SocialWorker.AgentCore.Llm;
@@ -15,6 +16,10 @@ using SocialWorker.VideoApi.Features.Edl.Services;
 using SocialWorker.VideoApi.Features.Projects;
 using SocialWorker.VideoApi.Infrastructure;
 using SocialWorker.VisualClients.Charts.Datasources.Models;
+using SocialWorker.VisualClients.Charts.Models;
+using SocialWorker.VisualClients.Diagrams.Models;
+using SocialWorker.VisualClients.ImageEngine;
+using SocialWorker.VisualClients.LinkPreviews.Models;
 
 namespace SocialWorker.VideoApi.Tests;
 
@@ -420,6 +425,193 @@ public class VideoAgentServiceTests
         Assert.Contains($"=== Clip 2: Late Addendum (clipId: {clip2.Id:D}) ===", systemPrompt);
         Assert.Contains("Here is the main part.", systemPrompt);
         Assert.Contains("Actually start with this hook.", systemPrompt);
+    }
+
+    [Fact]
+    public async Task StreamChat_PerVersionChatAndPendingQuestions_AreIsolatedAndVisualToolUsesActiveVersionAspectRatio()
+    {
+        await using var testDb = await SqliteTestDb.CreateAsync();
+        using var workspace = new TempVideoWorkspace();
+        var studioOptions = Options.Create(new VideoStudioOptions
+        {
+            VideosRootPath = workspace.VideosRoot,
+            TranscriptsRootPath = workspace.TranscriptsRoot,
+            MaxAgentToolRounds = 4
+        });
+        var llmOptions = Options.Create(new LlmOptions
+        {
+            BaseUrl = "http://localhost:9999/v1",
+            ApiKey = "test-key",
+            Model = "test-model"
+        });
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Auth:JwtSecret"] = "test-secret-key-for-signed-urls-32-chars"
+            })
+            .Build();
+        var signedUrls = new SignedMediaUrlService(config, studioOptions);
+        var credentialsResolver = new VideoLlmCredentialsResolver(
+            testDb.Db,
+            llmOptions,
+            studioOptions,
+            NullLogger<VideoLlmCredentialsResolver>.Instance);
+
+        var imageEngine = new RecordingImageEngineClient();
+        var assetService = new VideoVisualAssetService(
+            testDb.Db,
+            imageEngine,
+            null!,
+            null!,
+            signedUrls,
+            credentialsResolver,
+            null!,
+            null!,
+            studioOptions,
+            NullLogger<VideoVisualAssetService>.Instance);
+
+        var userId = Guid.NewGuid();
+        var project = VideoProject.Create(userId, "Multi Version Agent", aspectRatio: VideoAspectRatio.Landscape16x9);
+        var edlJson = JsonSerializer.Serialize(new SocialWorker.VideoApi.Features.Edl.Models.VideoEdl
+        {
+            AspectRatio = "16:9",
+            Segments = [new SocialWorker.VideoApi.Features.Edl.Models.VideoEdlSegment { Id = "seg_01", SourceStart = 0, SourceEnd = 20 }]
+        });
+        project.MarkRawUploaded($"projects/{project.Id:D}/raw.mp4");
+        project.ApplyAnalysisResults(20.0, 1920, 1080, 30.0, $"projects/{project.Id:D}/audio.wav", $"projects/{project.Id:D}/proxy.mp4", "[]", "[]");
+        project.ApplyTranscriptAndInitialEdl($"projects/{project.Id:D}/transcript.json", "en", edlJson, 1);
+
+        var primary = VideoProjectVersion.CreatePrimaryFromProject(project);
+        var shortEdlJson = JsonSerializer.Serialize(new SocialWorker.VideoApi.Features.Edl.Models.VideoEdl
+        {
+            AspectRatio = "9:16",
+            Segments = [new SocialWorker.VideoApi.Features.Edl.Models.VideoEdlSegment { Id = "seg_01", SourceStart = 0, SourceEnd = 10 }]
+        });
+        var shortVersion = VideoProjectVersion.Create(
+            project.Id,
+            versionIndex: 2,
+            title: "Short Hook",
+            kind: VideoVersionKind.Short,
+            aspectRatio: VideoAspectRatio.Portrait9x16,
+            framingMode: VideoFramingMode.Crop,
+            targetDurationSeconds: 30,
+            sourceVersionId: primary.Id,
+            sourceEdlRevision: 1);
+        shortVersion.ApplyEdlRevision(shortEdlJson, 1);
+
+        testDb.Db.VideoProjects.Add(project);
+        testDb.Db.VideoProjectVersions.AddRange(primary, shortVersion);
+        await testDb.Db.SaveChangesAsync();
+
+        var askArgs = JsonSerializer.Serialize(new
+        {
+            contextSummary = "Pick candidate hooks",
+            questions = new[]
+            {
+                new { id = "q1", prompt = "Which hook?", multiSelect = true, allowFreeText = false }
+            }
+        });
+        var chartArgs = JsonSerializer.Serialize(new
+        {
+            type = "bar",
+            title = "Hook Metrics",
+            labels = new[] { "A", "B" },
+            datasets = new[] { new { label = "Views", data = new[] { 10, 20 } } }
+        });
+
+        var adapter = new ScriptedLlmAdapter(
+        [
+            [ToolCallChunk("call_1", "ask_user_questions", askArgs)],
+            [ToolCallChunk("call_2", "generate_video_chart", chartArgs)],
+            [TextChunk("Created chart and pitched questions for Short Hook.")],
+            [TextChunk("Primary Main Edit updated independently.")]
+        ]);
+
+        var tools = new IAgentTool[]
+        {
+            new AskUserQuestionsTool(testDb.Db),
+            new GenerateVideoChartTool(assetService)
+        };
+        var packageBuilder = new VideoPackageBuilder(studioOptions, NullLogger<VideoPackageBuilder>.Instance);
+        var edlBuilder = new VideoBaselineEdlBuilder(studioOptions);
+        var writer = new ChatStreamWriter();
+        var executor = new AgentToolExecutor(tools, NullLogger<AgentToolExecutor>.Instance);
+        var runner = new AgentToolLoopRunner(adapter, executor, writer, NullLogger<AgentToolLoopRunner>.Instance);
+
+        var agentService = new VideoAgentService(
+            testDb.Db,
+            packageBuilder,
+            edlBuilder,
+            tools,
+            runner,
+            writer,
+            credentialsResolver,
+            studioOptions,
+            NullLogger<VideoAgentService>.Instance);
+
+        var shortCtx = new DefaultHttpContext();
+        shortCtx.Response.Body = new MemoryStream();
+        var shortRes = await agentService.StreamChatAsync(
+            userId,
+            project.Id,
+            shortVersion.Id,
+            new VideoChatRequest("Build a chart and suggest cuts for the Short."),
+            shortCtx.Response);
+        Assert.True(shortRes.IsSuccess);
+        Assert.Equal("9:16", imageEngine.LastChartAspectRatio);
+
+        var primaryCtx = new DefaultHttpContext();
+        primaryCtx.Response.Body = new MemoryStream();
+        var primaryRes = await agentService.StreamChatAsync(
+            userId,
+            project.Id,
+            primary.Id,
+            new VideoChatRequest("Keep Main Edit focused."),
+            primaryCtx.Response);
+        Assert.True(primaryRes.IsSuccess);
+
+        var shortHistory = await agentService.GetChatHistoryAsync(userId, project.Id, shortVersion.Id);
+        Assert.True(shortHistory.IsSuccess);
+        Assert.Equal(2, shortHistory.Value!.Messages.Count);
+        Assert.Contains("Short Hook", shortHistory.Value.Messages[1].Content);
+        Assert.Single(shortHistory.Value.QuestionBatches);
+
+        var primaryHistory = await agentService.GetChatHistoryAsync(userId, project.Id, primary.Id);
+        Assert.True(primaryHistory.IsSuccess);
+        Assert.Equal(2, primaryHistory.Value!.Messages.Count);
+        Assert.Contains("Main Edit", primaryHistory.Value.Messages[1].Content);
+        Assert.Empty(primaryHistory.Value.QuestionBatches);
+    }
+
+    private sealed class RecordingImageEngineClient : IImageEngineClient
+    {
+        private static readonly byte[] OneByOnePng = Convert.FromBase64String(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=");
+
+        public string? LastChartAspectRatio { get; private set; }
+
+        public Task<ImageTransformResult> ResizeImageAsync(Stream stream, string mimeType, int maxDimension = 1200, CancellationToken ct = default)
+            => throw new NotImplementedException();
+
+        public Task<ImageTransformResult> FormatAspectRatioAsync(Stream stream, string mimeType, string targetRatio = "1:1", string fitMode = "blur_padding", CancellationToken ct = default)
+            => throw new NotImplementedException();
+
+        public Task<byte[]> RenderTemplateAsync(string templateJson, IDictionary<string, string>? slots = null, IDictionary<string, (Stream Stream, string FileName, string MimeType)>? images = null, CancellationToken ct = default)
+            => throw new NotImplementedException();
+
+        public Task<byte[]> RenderChartAsync(ChartRenderRequest request, CancellationToken ct = default)
+        {
+            LastChartAspectRatio = request.AspectRatio;
+            return Task.FromResult(OneByOnePng);
+        }
+
+        public Task<byte[]> RenderDiagramAsync(DiagramRenderRequest request, CancellationToken ct = default)
+            => throw new NotImplementedException();
+
+        public Task<byte[]> RenderLinkCardAsync(LinkCardRenderRequest request, CancellationToken ct = default)
+            => throw new NotImplementedException();
+
+        public Task<bool> HealthCheckAsync(CancellationToken ct = default) => Task.FromResult(true);
     }
 
     private static OpenAiModels.StreamChunk ToolCallChunk(string id, string name, string args)

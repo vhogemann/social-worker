@@ -67,7 +67,7 @@ export const VideoProjectsPage: React.FC = () => {
   }, [loadProjects]);
 
   useEffect(() => {
-    const hasActive = projects.some((p) => ACTIVE_POLL_STATUSES.has(p.status));
+    const hasActive = projects.some((p) => ACTIVE_POLL_STATUSES.has(p.status) || p.hasActiveRender);
     if (!hasActive) return;
 
     const timer = setInterval(() => {
@@ -184,6 +184,9 @@ export const VideoProjectsPage: React.FC = () => {
                       : project.sourceDurationSeconds
                         ? ` · Raw: ${formatTimecode(project.sourceDurationSeconds)}`
                         : ""}
+                    {(project.versionCount ?? 1) > 1
+                      ? ` · ${project.versionCount} versions (${project.renderedVersionCount ?? 0} rendered)`
+                      : ""}
                   </Typography>
 
                   {project.statusMessage && (

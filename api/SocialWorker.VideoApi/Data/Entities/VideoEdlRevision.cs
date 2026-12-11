@@ -8,6 +8,7 @@ public class VideoEdlRevision
 
     public Guid Id { get; private set; }
     public Guid ProjectId { get; private set; }
+    public Guid? VersionId { get; private set; }
     public int RevisionNumber { get; private set; }
     public VideoEdlRevisionAuthor Author { get; private set; }
     public string? Summary { get; private set; }
@@ -16,6 +17,7 @@ public class VideoEdlRevision
     public DateTime CreatedAt { get; private set; }
 
     public VideoProject? Project { get; private set; }
+    public VideoProjectVersion? Version { get; private set; }
 
     public static VideoEdlRevision Create(
         Guid projectId,
@@ -23,7 +25,8 @@ public class VideoEdlRevision
         VideoEdlRevisionAuthor author,
         string? summary,
         string edlJson,
-        double estimatedDurationSeconds)
+        double estimatedDurationSeconds,
+        Guid? versionId = null)
     {
         if (projectId == Guid.Empty)
         {
@@ -48,6 +51,7 @@ public class VideoEdlRevision
         {
             Id = Guid.NewGuid(),
             ProjectId = projectId,
+            VersionId = versionId,
             RevisionNumber = revisionNumber,
             Author = author,
             Summary = normalizedSummary,

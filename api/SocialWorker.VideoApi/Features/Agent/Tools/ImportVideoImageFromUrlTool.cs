@@ -10,7 +10,8 @@ public sealed record ImportVideoImageFromUrlArgs(
     bool FormatToAspectRatio = false,
     string? AspectRatio = null,
     string FitMode = "blur_padding",
-    Guid? ProjectId = null);
+    Guid? ProjectId = null,
+    Guid? VersionId = null);
 
 public sealed class ImportVideoImageFromUrlTool : AgentToolBase<ImportVideoImageFromUrlArgs, object>
 {
@@ -20,6 +21,7 @@ public sealed class ImportVideoImageFromUrlTool : AgentToolBase<ImportVideoImage
       "required": ["url"],
       "properties": {
         "projectId": { "type": "string", "description": "Optional video project UUID (defaults to current project context)." },
+        "versionId": { "type": "string", "description": "Optional video version UUID (defaults to active version in chat context or primary Main Edit)." },
         "url": { "type": "string", "description": "Public HTTP or HTTPS image URL to import into the video project." },
         "title": { "type": "string" },
         "formatToAspectRatio": { "type": "boolean", "default": false, "description": "Whether to format the image into a target aspect ratio canvas (e.g., 9:16 blur padding)." },
@@ -43,6 +45,7 @@ public sealed class ImportVideoImageFromUrlTool : AgentToolBase<ImportVideoImage
     public override async Task<object> ExecuteAsync(ImportVideoImageFromUrlArgs args, AgentToolContext context)
     {
         var projectId = VideoToolSchemaHelper.ResolveProjectId(args.ProjectId, context);
+        var versionId = VideoToolSchemaHelper.ResolveVersionId(args.VersionId, context);
 
         var result = await _assetService.ImportImageFromUrlAsync(
             context.UserId,
@@ -52,7 +55,8 @@ public sealed class ImportVideoImageFromUrlTool : AgentToolBase<ImportVideoImage
                 Title: args.Title,
                 FormatToAspectRatio: args.FormatToAspectRatio,
                 AspectRatio: args.AspectRatio,
-                FitMode: args.FitMode),
+                FitMode: args.FitMode,
+                VersionId: versionId),
             context.CancellationToken);
 
         return VideoToolSchemaHelper.FormatAssetResult(result, "Failed importing image from URL.");

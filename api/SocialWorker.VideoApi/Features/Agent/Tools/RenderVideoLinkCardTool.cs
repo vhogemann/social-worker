@@ -16,7 +16,8 @@ public sealed record RenderVideoLinkCardArgs(
     string Layout = "large",
     string Theme = "dark",
     string? Title = null,
-    Guid? ProjectId = null);
+    Guid? ProjectId = null,
+    Guid? VersionId = null);
 
 public sealed class RenderVideoLinkCardTool : AgentToolBase<RenderVideoLinkCardArgs, object>
 {
@@ -26,6 +27,7 @@ public sealed class RenderVideoLinkCardTool : AgentToolBase<RenderVideoLinkCardA
       "required": ["url"],
       "properties": {
         "projectId": { "type": "string", "description": "Optional video project UUID (defaults to current project context)." },
+        "versionId": { "type": "string", "description": "Optional video version UUID (defaults to active version in chat context or primary Main Edit)." },
         "url": { "type": "string", "description": "Public http:// or https:// URL of the news article or website to render as a social preview card." },
         "layout": { "type": "string", "enum": ["large", "compact"], "default": "large", "description": "large (stacked hero card for split_top/fullscreen) or compact (wide horizontal news banner for lower_third/16:9 split_top)." },
         "theme": { "type": "string", "enum": ["dark", "light"], "default": "dark" },
@@ -55,6 +57,7 @@ public sealed class RenderVideoLinkCardTool : AgentToolBase<RenderVideoLinkCardA
     public override async Task<object> ExecuteAsync(RenderVideoLinkCardArgs args, AgentToolContext context)
     {
         var projectId = VideoToolSchemaHelper.ResolveProjectId(args.ProjectId, context);
+        var versionId = VideoToolSchemaHelper.ResolveVersionId(args.VersionId, context);
 
         var result = await _assetService.RenderLinkCardAsync(
             context.UserId,
@@ -70,7 +73,8 @@ public sealed class RenderVideoLinkCardTool : AgentToolBase<RenderVideoLinkCardA
                 ImageUrl: args.ImageUrl,
                 Layout: args.Layout,
                 Theme: args.Theme,
-                Title: args.Title),
+                Title: args.Title,
+                VersionId: versionId),
             context.CancellationToken);
 
         return VideoToolSchemaHelper.FormatAssetResult(result, "Failed rendering link preview card.");

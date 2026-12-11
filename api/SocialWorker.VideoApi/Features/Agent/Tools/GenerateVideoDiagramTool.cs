@@ -11,7 +11,8 @@ public sealed record GenerateVideoDiagramArgs(
     string Theme = "dark",
     string? AspectRatio = null,
     bool CardStyle = true,
-    Guid? ProjectId = null);
+    Guid? ProjectId = null,
+    Guid? VersionId = null);
 
 public sealed class GenerateVideoDiagramTool : AgentToolBase<GenerateVideoDiagramArgs, object>
 {
@@ -21,6 +22,7 @@ public sealed class GenerateVideoDiagramTool : AgentToolBase<GenerateVideoDiagra
       "required": ["code"],
       "properties": {
         "projectId": { "type": "string", "description": "Optional video project UUID (defaults to current project context)." },
+        "versionId": { "type": "string", "description": "Optional video version UUID (defaults to active version in chat context or primary Main Edit)." },
         "code": { "type": "string", "description": "Mermaid diagram definition source." },
         "title": { "type": "string" },
         "subtitle": { "type": "string" },
@@ -44,6 +46,7 @@ public sealed class GenerateVideoDiagramTool : AgentToolBase<GenerateVideoDiagra
     public override async Task<object> ExecuteAsync(GenerateVideoDiagramArgs args, AgentToolContext context)
     {
         var projectId = VideoToolSchemaHelper.ResolveProjectId(args.ProjectId, context);
+        var versionId = VideoToolSchemaHelper.ResolveVersionId(args.VersionId, context);
 
         var result = await _assetService.GenerateDiagramAsync(
             context.UserId,
@@ -54,7 +57,8 @@ public sealed class GenerateVideoDiagramTool : AgentToolBase<GenerateVideoDiagra
                 Subtitle: args.Subtitle,
                 Theme: args.Theme,
                 AspectRatio: args.AspectRatio,
-                CardStyle: args.CardStyle),
+                CardStyle: args.CardStyle,
+                VersionId: versionId),
             context.CancellationToken);
 
         if (!result.IsSuccess || result.Asset is null)

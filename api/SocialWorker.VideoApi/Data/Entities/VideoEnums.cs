@@ -59,3 +59,21 @@ public enum VideoSourceClipStatus
     Ready = 2,
     Failed = 3
 }
+
+public enum VideoVersionKind
+{
+    Main = 0,
+    Short = 1,
+    Cutdown = 2,
+    Custom = 3
+}
+
+public enum VideoVersionStatus
+{
+    Draft = 0,
+    Editing = 1,
+    ReadyForReview = 2,
+    Rendering = 3,
+    Rendered = 4,
+    Failed = 5
+}

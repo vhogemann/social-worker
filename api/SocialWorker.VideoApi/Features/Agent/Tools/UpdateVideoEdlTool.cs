@@ -11,7 +11,8 @@ namespace SocialWorker.VideoApi.Features.Agent.Tools;
 public sealed record UpdateVideoEdlArgs(
     JsonElement Edl,
     string? Summary = null,
-    Guid? ProjectId = null);
+    Guid? ProjectId = null,
+    Guid? VersionId = null);
 
 public sealed class UpdateVideoEdlTool : AgentToolBase<UpdateVideoEdlArgs, object>
 {
@@ -22,6 +23,7 @@ public sealed class UpdateVideoEdlTool : AgentToolBase<UpdateVideoEdlArgs, objec
       "required": ["edl"],
       "properties": {
         "projectId": { "type": "string", "description": "Optional video project UUID (defaults to current project context)." },
+        "versionId": { "type": "string", "description": "Optional video version UUID (defaults to active version in chat context or primary Main Edit)." },
         "summary": { "type": "string", "description": "Short summary of what this EDL revision changes." },
         "edl": {
           "type": "object",
@@ -130,12 +132,21 @@ public sealed class UpdateVideoEdlTool : AgentToolBase<UpdateVideoEdlArgs, objec
         var project = await _db.VideoProjects
             .Include(p => p.SourceClips)
             .Include(p => p.VisualAssets)
+            .Include(p => p.Versions)
             .FirstOrDefaultAsync(p => p.Id == projectId && p.UserId == context.UserId, context.CancellationToken)
             ?? throw new InvalidOperationException($"Video project '{projectId}' not found.");
 
-        if (!string.IsNullOrWhiteSpace(project.CurrentEdlJson))
+        var version = await VideoToolSchemaHelper.ResolveTargetVersionAsync(
+            _db,
+            project,
+            args.VersionId,
+            context,
+            persistIfCreated: true,
+            context.CancellationToken);
+
+        if (!string.IsNullOrWhiteSpace(version.CurrentEdlJson))
         {
-            var existing = JsonSerializer.Deserialize<VideoEdl>(project.CurrentEdlJson, JsonOptions);
+            var existing = JsonSerializer.Deserialize<VideoEdl>(version.CurrentEdlJson, JsonOptions);
             if (existing is not null)
             {
                 var hasTextOverlaysProp = args.Edl.TryGetProperty("textOverlays", out _);
@@ -158,12 +169,7 @@ public sealed class UpdateVideoEdlTool : AgentToolBase<UpdateVideoEdlArgs, objec
             throw new InvalidOperationException("EDL validation failed: " + string.Join("; ", validation.Errors));
         }
 
-        var maxRev = await _db.VideoEdlRevisions
-            .Where(r => r.ProjectId == project.Id)
-            .Select(r => (int?)r.RevisionNumber)
-            .MaxAsync(context.CancellationToken);
-
-        var nextRevision = (maxRev ?? 0) + 1;
+        var nextRevision = await VideoToolSchemaHelper.GetNextVersionRevisionNumberAsync(_db, version, context.CancellationToken);
         var edlJson = JsonSerializer.Serialize(parsedEdl, JsonOptions);
         var summary = string.IsNullOrWhiteSpace(args.Summary) ? "Agent EDL refinement" : args.Summary.Trim();
 
@@ -173,22 +179,28 @@ public sealed class UpdateVideoEdlTool : AgentToolBase<UpdateVideoEdlArgs, objec
             VideoEdlRevisionAuthor.Agent,
             summary,
             edlJson,
-            validation.EstimatedDurationSeconds);
+            validation.EstimatedDurationSeconds,
+            version.Id);
 
         _db.VideoEdlRevisions.Add(revision);
-        project.ApplyEdlRevision(edlJson, nextRevision);
+        version.ApplyEdlRevision(edlJson, nextRevision);
+        if (version.IsPrimary)
+        {
+            project.SyncFromPrimaryVersion(version);
+        }
         await _db.SaveChangesAsync(context.CancellationToken);
 
-        var targetDelta = project.TargetDurationSeconds > 0
-            ? Math.Round(validation.EstimatedDurationSeconds - project.TargetDurationSeconds, 3)
+        var targetDelta = version.TargetDurationSeconds > 0
+            ? Math.Round(validation.EstimatedDurationSeconds - version.TargetDurationSeconds, 3)
             : 0;
 
         return new
         {
             projectId = project.Id,
+            versionId = version.Id,
             revisionNumber = nextRevision,
             estimatedDurationSeconds = validation.EstimatedDurationSeconds,
-            targetDurationSeconds = project.TargetDurationSeconds,
+            targetDurationSeconds = version.TargetDurationSeconds,
             deltaFromTargetSeconds = targetDelta,
             segmentCount = parsedEdl.Segments.Count,
             overlayCount = parsedEdl.Overlays.Count,

@@ -9,7 +9,8 @@ public sealed record GenerateVideoImageArgs(
     string? Title = null,
     string? Model = null,
     string? AspectRatio = null,
-    Guid? ProjectId = null);
+    Guid? ProjectId = null,
+    Guid? VersionId = null);
 
 public sealed class GenerateVideoImageTool : AgentToolBase<GenerateVideoImageArgs, object>
 {
@@ -19,6 +20,7 @@ public sealed class GenerateVideoImageTool : AgentToolBase<GenerateVideoImageArg
       "required": ["prompt"],
       "properties": {
         "projectId": { "type": "string", "description": "Optional video project UUID (defaults to current project context)." },
+        "versionId": { "type": "string", "description": "Optional video version UUID (defaults to active version in chat context or primary Main Edit)." },
         "prompt": { "type": "string", "description": "Detailed visual prompt for generating a B-roll or callout illustration." },
         "title": { "type": "string" },
         "model": { "type": "string" },
@@ -41,6 +43,7 @@ public sealed class GenerateVideoImageTool : AgentToolBase<GenerateVideoImageArg
     public override async Task<object> ExecuteAsync(GenerateVideoImageArgs args, AgentToolContext context)
     {
         var projectId = VideoToolSchemaHelper.ResolveProjectId(args.ProjectId, context);
+        var versionId = VideoToolSchemaHelper.ResolveVersionId(args.VersionId, context);
 
         var result = await _assetService.GenerateImageAsync(
             context.UserId,
@@ -49,7 +52,8 @@ public sealed class GenerateVideoImageTool : AgentToolBase<GenerateVideoImageArg
                 Prompt: args.Prompt,
                 Title: args.Title,
                 Model: args.Model,
-                AspectRatio: args.AspectRatio),
+                AspectRatio: args.AspectRatio,
+                VersionId: versionId),
             context.CancellationToken);
 
         if (!result.IsSuccess || result.Asset is null)

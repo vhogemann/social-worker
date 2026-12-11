@@ -14,6 +14,14 @@ export type VideoProjectStatus =
 export type VideoUploadStatus = "Active" | "Assembling" | "Completed" | "Expired" | "Failed";
 export type VideoSourceClipStatus = "Uploading" | "Ingesting" | "Ready" | "Failed";
 export type VideoEdlRevisionAuthor = "Baseline" | "User" | "Agent";
+export type VideoVersionKind = "Main" | "Short" | "Cutdown" | "Custom";
+export type VideoVersionStatus =
+  | "Draft"
+  | "Editing"
+  | "ReadyForReview"
+  | "Rendering"
+  | "Rendered"
+  | "Failed";
 export type VideoVisualAssetKind =
   | "Chart"
   | "Diagram"
@@ -189,6 +197,86 @@ export interface VideoProjectSummaryDto {
   createdAt: string;
   updatedAt: string;
   completedAt?: string | null;
+  versionCount?: number;
+  renderedVersionCount?: number;
+  hasActiveRender?: boolean;
+}
+
+export interface VideoVersionSummaryDto {
+  id: string;
+  projectId: string;
+  sourceVersionId?: string | null;
+  sourceEdlRevision?: number | null;
+  parentUpdatedSinceFork: boolean;
+  isPrimary: boolean;
+  versionIndex: number;
+  title: string;
+  kind: VideoVersionKind;
+  goalPrompt?: string | null;
+  aspectRatio: VideoAspectRatio;
+  framingMode: VideoFramingMode;
+  targetDurationSeconds: number;
+  status: VideoVersionStatus;
+  statusMessage?: string | null;
+  errorMessage?: string | null;
+  currentEdlRevision: number;
+  renderedEdlRevision?: number | null;
+  needsReRender: boolean;
+  estimatedDurationSeconds: number;
+  outputDurationSeconds?: number | null;
+  renderProgressPercent: number;
+  renderEncoder?: string | null;
+  signedOutputUrl?: string | null;
+  signedSubtitlesUrl?: string | null;
+  tags: string[];
+  createdAt: string;
+  updatedAt: string;
+  completedAt?: string | null;
+}
+
+export interface CreateVideoVersionRequest {
+  title: string;
+  kind?: VideoVersionKind;
+  sourceVersionId?: string | null;
+  aspectRatio?: VideoAspectRatio | null;
+  framingMode?: VideoFramingMode | null;
+  targetDurationSeconds?: number | null;
+  goalPrompt?: string | null;
+  tags?: string[] | null;
+  segmentIds?: string[] | null;
+  sourceTimelineStart?: number | null;
+  sourceTimelineEnd?: number | null;
+  explicitSegments?: VideoEdlSegment[] | null;
+  includeOverlays?: boolean;
+  includeTextOverlays?: boolean;
+  enableWordHighlightCaptions?: boolean | null;
+  initialAssistantNote?: string | null;
+}
+
+export interface UpdateVideoVersionRequest {
+  title?: string | null;
+  kind?: VideoVersionKind | null;
+  goalPrompt?: string | null;
+  aspectRatio?: VideoAspectRatio | null;
+  framingMode?: VideoFramingMode | null;
+  targetDurationSeconds?: number | null;
+  tags?: string[] | null;
+}
+
+export interface BatchRenderRequest {
+  versionIds?: string[] | null;
+  includeUpToDate?: boolean;
+}
+
+export interface VersionRenderQueuedResponse {
+  taskId: string;
+  versionId: string;
+  version: VideoVersionSummaryDto;
+}
+
+export interface BatchRenderResponse {
+  queued: VersionRenderQueuedResponse[];
+  skippedVersionIds: string[];
 }
 
 export interface VideoVisualAssetDto {
@@ -243,6 +331,8 @@ export interface VideoProjectDetailDto {
   revisions: VideoEdlRevisionDto[];
   sourceClips?: VideoSourceClipDto[] | null;
   signedSubtitlesUrl?: string | null;
+  activeVersionId?: string | null;
+  versions?: VideoVersionSummaryDto[] | null;
 }
 
 export interface UploadSessionResponse {
@@ -376,10 +466,56 @@ export async function createVideoProject(req: CreateVideoProjectRequest): Promis
   return res.json();
 }
 
-export async function getVideoProject(projectId: string): Promise<VideoProjectDetailDto> {
-  const res = await apiFetch(`/api/videos/projects/${encodeURIComponent(projectId)}`);
+export async function getVideoProject(
+  projectId: string,
+  versionId?: string | null
+): Promise<VideoProjectDetailDto> {
+  const qs = versionId ? `?versionId=${encodeURIComponent(versionId)}` : "";
+  const res = await apiFetch(`/api/videos/projects/${encodeURIComponent(projectId)}${qs}`);
   if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to load video project"));
   return res.json();
+}
+
+export async function listVideoVersions(projectId: string): Promise<VideoVersionSummaryDto[]> {
+  const res = await apiFetch(`/api/videos/projects/${encodeURIComponent(projectId)}/versions`);
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to list video versions"));
+  return res.json();
+}
+
+export async function createVideoVersion(
+  projectId: string,
+  req: CreateVideoVersionRequest
+): Promise<VideoVersionSummaryDto> {
+  const res = await apiFetch(`/api/videos/projects/${encodeURIComponent(projectId)}/versions`, {
+    method: "POST",
+    body: JSON.stringify(req),
+  });
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to create video version"));
+  return res.json();
+}
+
+export async function updateVideoVersion(
+  projectId: string,
+  versionId: string,
+  req: UpdateVideoVersionRequest
+): Promise<VideoVersionSummaryDto> {
+  const res = await apiFetch(
+    `/api/videos/projects/${encodeURIComponent(projectId)}/versions/${encodeURIComponent(versionId)}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(req),
+    }
+  );
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to update video version"));
+  return res.json();
+}
+
+export async function deleteVideoVersion(projectId: string, versionId: string): Promise<void> {
+  const res = await apiFetch(
+    `/api/videos/projects/${encodeURIComponent(projectId)}/versions/${encodeURIComponent(versionId)}`,
+    { method: "DELETE" }
+  );
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to delete video version"));
 }
 
 export async function updateVideoProject(
@@ -447,6 +583,52 @@ export async function rebuildVideoBaselineEdl(
   return res.json();
 }
 
+export async function updateVersionEdl(
+  projectId: string,
+  versionId: string,
+  edl: VideoEdl,
+  summary?: string
+): Promise<VideoEdlRevisionDto> {
+  const res = await apiFetch(
+    `/api/videos/projects/${encodeURIComponent(projectId)}/versions/${encodeURIComponent(versionId)}/edl`,
+    {
+      method: "POST",
+      body: JSON.stringify({ edl, summary }),
+    }
+  );
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to update version EDL"));
+  return res.json();
+}
+
+export async function restoreVersionEdlRevision(
+  projectId: string,
+  versionId: string,
+  revisionNumber: number
+): Promise<VideoEdlRevisionDto> {
+  const res = await apiFetch(
+    `/api/videos/projects/${encodeURIComponent(projectId)}/versions/${encodeURIComponent(versionId)}/revisions/${revisionNumber}/restore`,
+    { method: "POST" }
+  );
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to restore version EDL revision"));
+  return res.json();
+}
+
+export async function rebuildVersionBaselineEdl(
+  projectId: string,
+  versionId: string,
+  req?: RebuildBaselineRequest
+): Promise<VideoEdlRevisionDto> {
+  const res = await apiFetch(
+    `/api/videos/projects/${encodeURIComponent(projectId)}/versions/${encodeURIComponent(versionId)}/rebuild-baseline`,
+    {
+      method: "POST",
+      body: JSON.stringify(req ?? {}),
+    }
+  );
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to rebuild version rough cut"));
+  return res.json();
+}
+
 export async function triggerVideoRender(
   projectId: string,
   revisionNumber?: number
@@ -456,6 +638,34 @@ export async function triggerVideoRender(
     body: JSON.stringify({ revisionNumber: revisionNumber ?? null }),
   });
   if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to start render"));
+  return res.json();
+}
+
+export async function triggerVersionRender(
+  projectId: string,
+  versionId: string,
+  revisionNumber?: number
+): Promise<VersionRenderQueuedResponse> {
+  const res = await apiFetch(
+    `/api/videos/projects/${encodeURIComponent(projectId)}/versions/${encodeURIComponent(versionId)}/render`,
+    {
+      method: "POST",
+      body: JSON.stringify({ revisionNumber: revisionNumber ?? null }),
+    }
+  );
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to start version render"));
+  return res.json();
+}
+
+export async function triggerBatchVideoRender(
+  projectId: string,
+  req?: BatchRenderRequest
+): Promise<BatchRenderResponse> {
+  const res = await apiFetch(`/api/videos/projects/${encodeURIComponent(projectId)}/render-batch`, {
+    method: "POST",
+    body: JSON.stringify(req ?? {}),
+  });
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to start batch render"));
   return res.json();
 }
 
@@ -562,6 +772,17 @@ export async function getVideoChatHistory(projectId: string): Promise<VideoChatH
   return res.json();
 }
 
+export async function getVersionChatHistory(
+  projectId: string,
+  versionId: string
+): Promise<VideoChatHistoryResponse> {
+  const res = await apiFetch(
+    `/api/videos/projects/${encodeURIComponent(projectId)}/versions/${encodeURIComponent(versionId)}/chat`
+  );
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to load version chat history"));
+  return res.json();
+}
+
 async function consumeChatDataStream(
   res: Response,
   callbacks: StreamVideoChatCallbacks
@@ -631,6 +852,25 @@ export async function streamVideoChat(
   await consumeChatDataStream(res, callbacks);
 }
 
+export async function streamVersionChat(
+  projectId: string,
+  versionId: string,
+  message: string,
+  callbacks: StreamVideoChatCallbacks,
+  signal?: AbortSignal
+): Promise<void> {
+  const res = await apiFetch(
+    `/api/videos/projects/${encodeURIComponent(projectId)}/versions/${encodeURIComponent(versionId)}/chat`,
+    {
+      method: "POST",
+      body: JSON.stringify({ message }),
+      signal,
+    }
+  );
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to send chat message"));
+  await consumeChatDataStream(res, callbacks);
+}
+
 export async function answerVideoQuestions(
   projectId: string,
   batchId: string,
@@ -640,6 +880,26 @@ export async function answerVideoQuestions(
 ): Promise<void> {
   const res = await apiFetch(
     `/api/videos/projects/${encodeURIComponent(projectId)}/questions/answer`,
+    {
+      method: "POST",
+      body: JSON.stringify({ batchId, answers }),
+      signal,
+    }
+  );
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to submit question answers"));
+  await consumeChatDataStream(res, callbacks);
+}
+
+export async function answerVersionQuestions(
+  projectId: string,
+  versionId: string,
+  batchId: string,
+  answers: VideoAgentQuestionAnswer[],
+  callbacks: StreamVideoChatCallbacks,
+  signal?: AbortSignal
+): Promise<void> {
+  const res = await apiFetch(
+    `/api/videos/projects/${encodeURIComponent(projectId)}/versions/${encodeURIComponent(versionId)}/questions/answer`,
     {
       method: "POST",
       body: JSON.stringify({ batchId, answers }),
@@ -674,6 +934,7 @@ export interface RenderVideoLinkCardRequest {
   layout?: LinkCardLayout;
   theme?: LinkCardTheme;
   title?: string | null;
+  versionId?: string | null;
 }
 
 export async function fetchLinkMetadataPreview(url: string): Promise<LinkMetadataPreviewDto> {
@@ -703,12 +964,16 @@ export async function createVideoLinkCardAsset(
 export async function uploadVideoVisualAsset(
   projectId: string,
   file: File,
-  title?: string
+  title?: string,
+  versionId?: string | null
 ): Promise<VideoVisualAssetDto> {
   const formData = new FormData();
   formData.append("file", file);
   if (title && title.trim()) {
     formData.append("title", title.trim());
+  }
+  if (versionId) {
+    formData.append("versionId", versionId);
   }
 
   const res = await apiFetch(

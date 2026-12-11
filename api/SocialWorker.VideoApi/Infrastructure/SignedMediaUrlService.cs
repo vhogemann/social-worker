@@ -9,8 +9,10 @@ public interface ISignedMediaUrlService
     string BuildSignedProxyUrl(Guid projectId);
     string BuildSignedClipProxyUrl(Guid projectId, Guid clipId);
     string BuildSignedOutputUrl(Guid projectId);
+    string BuildSignedVersionOutputUrl(Guid projectId, Guid versionId);
     string BuildSignedAssetUrl(Guid projectId, Guid assetId);
     string BuildSignedSubtitlesUrl(Guid projectId);
+    string BuildSignedVersionSubtitlesUrl(Guid projectId, Guid versionId);
     bool ValidateSignature(Guid projectId, string resourceKind, string? resourceId, long expiresUnix, string? signature);
 }
 
@@ -52,6 +54,12 @@ public sealed class SignedMediaUrlService : ISignedMediaUrlService
         return BuildSignedUrl(projectId, "output", null, $"/api/videos/{projectId}/output");
     }
 
+    public string BuildSignedVersionOutputUrl(Guid projectId, Guid versionId)
+    {
+        var vid = versionId.ToString("D");
+        return BuildSignedUrl(projectId, "version-output", vid, $"/api/videos/{projectId}/versions/{vid}/output");
+    }
+
     public string BuildSignedAssetUrl(Guid projectId, Guid assetId)
     {
         var id = assetId.ToString("D");
@@ -61,6 +69,12 @@ public sealed class SignedMediaUrlService : ISignedMediaUrlService
     public string BuildSignedSubtitlesUrl(Guid projectId)
     {
         return BuildSignedUrl(projectId, "subtitles", null, $"/api/videos/{projectId}/subtitles.srt");
+    }
+
+    public string BuildSignedVersionSubtitlesUrl(Guid projectId, Guid versionId)
+    {
+        var vid = versionId.ToString("D");
+        return BuildSignedUrl(projectId, "version-subtitles", vid, $"/api/videos/{projectId}/versions/{vid}/subtitles.srt");
     }
 
     public bool ValidateSignature(

@@ -68,7 +68,10 @@ public sealed record VideoProjectSummaryDto(
     IReadOnlyList<string> Tags,
     DateTime CreatedAt,
     DateTime UpdatedAt,
-    DateTime? CompletedAt)
+    DateTime? CompletedAt,
+    int VersionCount = 1,
+    int RenderedVersionCount = 0,
+    bool HasActiveRender = false)
 {
     public VideoProjectSummaryDto(VideoProject project)
         : this(
@@ -94,7 +97,14 @@ public sealed record VideoProjectSummaryDto(
             project.GetTags(),
             project.CreatedAt,
             project.UpdatedAt,
-            project.CompletedAt)
+            project.CompletedAt,
+            project.Versions.Count > 0 ? project.Versions.Count : 1,
+            project.Versions.Count > 0
+                ? project.Versions.Count(v => v.Status == VideoVersionStatus.Rendered && !string.IsNullOrWhiteSpace(v.OutputVideoPath))
+                : (!string.IsNullOrWhiteSpace(project.OutputVideoPath) && project.Status == VideoProjectStatus.Rendered ? 1 : 0),
+            project.Versions.Count > 0
+                ? project.Versions.Any(v => v.Status == VideoVersionStatus.Rendering)
+                : project.Status == VideoProjectStatus.Rendering)
     {
     }
 }
@@ -176,7 +186,9 @@ public sealed record VideoProjectDetailDto(
     IReadOnlyList<VideoVisualAssetDto> VisualAssets,
     IReadOnlyList<VideoEdlRevisionDto> Revisions,
     IReadOnlyList<VideoSourceClipDto>? SourceClips = null,
-    string? SignedSubtitlesUrl = null);
+    string? SignedSubtitlesUrl = null,
+    Guid? ActiveVersionId = null,
+    IReadOnlyList<VideoVersionSummaryDto>? Versions = null);
 
 public sealed record VideoPackageAssetDto(
     Guid AssetId,
@@ -201,7 +213,14 @@ public sealed record VideoPackageDto(
     string? OutputVideoPath,
     double? OutputDurationSeconds,
     string? ProxyVideoPath,
-    DateTime? CompletedAt);
+    DateTime? CompletedAt,
+    Guid? VersionId = null,
+    string? VersionTitle = null,
+    [property: JsonConverter(typeof(JsonStringEnumConverter))]
+    VideoAspectRatio AspectRatio = VideoAspectRatio.Landscape16x9,
+    [property: JsonConverter(typeof(JsonStringEnumConverter))]
+    VideoVersionKind VersionKind = VideoVersionKind.Main,
+    bool IsPrimary = true);
 
 public sealed record InternalRenderedProjectItemDto(
     Guid ProjectId,
@@ -210,7 +229,14 @@ public sealed record InternalRenderedProjectItemDto(
     string? OutputVideoPath,
     double? OutputDurationSeconds,
     IReadOnlyList<string> Tags,
-    DateTime? CompletedAt);
+    DateTime? CompletedAt,
+    Guid? VersionId = null,
+    string? VersionTitle = null,
+    [property: JsonConverter(typeof(JsonStringEnumConverter))]
+    VideoAspectRatio AspectRatio = VideoAspectRatio.Landscape16x9,
+    [property: JsonConverter(typeof(JsonStringEnumConverter))]
+    VideoVersionKind VersionKind = VideoVersionKind.Main,
+    bool IsPrimary = true);
 
 public sealed record VideoOperationResult<T>
 {

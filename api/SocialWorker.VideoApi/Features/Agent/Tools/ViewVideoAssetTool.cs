@@ -9,7 +9,8 @@ namespace SocialWorker.VideoApi.Features.Agent.Tools;
 public sealed record ViewVideoAssetArgs(
     Guid AssetId,
     int MaxDimension = 512,
-    Guid? ProjectId = null);
+    Guid? ProjectId = null,
+    Guid? VersionId = null);
 
 public sealed record ViewVideoAssetContentItem(
     [property: JsonPropertyName("type")] string Type,
@@ -40,6 +41,7 @@ public sealed class ViewVideoAssetTool : AgentToolBase<ViewVideoAssetArgs, ViewV
       "required": ["assetId"],
       "properties": {
         "projectId": { "type": "string", "description": "Optional video project UUID (defaults to current project context)." },
+        "versionId": { "type": "string", "description": "Optional video version UUID (defaults to active version in chat context or primary Main Edit)." },
         "assetId": { "type": "string", "description": "UUID of the visual asset in this project to inspect." },
         "maxDimension": { "type": "integer", "minimum": 256, "maximum": 1024, "default": 512 }
       }
@@ -66,6 +68,7 @@ public sealed class ViewVideoAssetTool : AgentToolBase<ViewVideoAssetArgs, ViewV
         }
 
         var projectId = VideoToolSchemaHelper.ResolveProjectId(args.ProjectId, context);
+        var versionId = VideoToolSchemaHelper.ResolveVersionId(args.VersionId, context);
         var maxDimension = Math.Clamp(args.MaxDimension, 256, 1024);
 
         var result = await _assetService.InspectAssetAsync(
@@ -73,6 +76,7 @@ public sealed class ViewVideoAssetTool : AgentToolBase<ViewVideoAssetArgs, ViewV
             projectId,
             args.AssetId,
             maxDimension,
+            versionId,
             context.CancellationToken);
 
         if (!result.IsSuccess || result.Value is null)

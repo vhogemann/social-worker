@@ -15,7 +15,8 @@ public sealed record GenerateVideoChartRequest(
     string Theme = "dark",
     string? AspectRatio = null,
     bool CardStyle = true,
-    ChartDatasourceSpec? Datasource = null);
+    ChartDatasourceSpec? Datasource = null,
+    Guid? VersionId = null);
 
 public sealed record GenerateVideoDiagramRequest(
     string Code,
@@ -23,13 +24,15 @@ public sealed record GenerateVideoDiagramRequest(
     string? Subtitle = null,
     string Theme = "dark",
     string? AspectRatio = null,
-    bool CardStyle = true);
+    bool CardStyle = true,
+    Guid? VersionId = null);
 
 public sealed record GenerateVideoImageRequest(
     string Prompt,
     string? Title = null,
     string? Model = null,
-    string? AspectRatio = null);
+    string? AspectRatio = null,
+    Guid? VersionId = null);
 
 public sealed record VideoTemplateSlotDto(
     string Name,
@@ -48,27 +51,31 @@ public sealed record VideoTemplateSummaryDto(
 public sealed record RenderVideoTemplateRequest(
     string TemplateId,
     Dictionary<string, string>? Slots = null,
-    string? Title = null);
+    string? Title = null,
+    Guid? VersionId = null);
 
 public sealed record ImportVideoImageRequest(
     string Url,
     string? Title = null,
     bool FormatToAspectRatio = false,
     string? AspectRatio = null,
-    string FitMode = "blur_padding");
+    string FitMode = "blur_padding",
+    Guid? VersionId = null);
 
 public sealed record UploadVideoImageCommand(
     Stream Content,
     string FileName,
     string ContentType,
     long Length,
-    string? Title = null);
+    string? Title = null,
+    Guid? VersionId = null);
 
 public sealed record RenderVideoCodeBlockRequest(
     string Code,
     string? Language = null,
     string? Title = null,
-    string Theme = "Dark");
+    string Theme = "Dark",
+    Guid? VersionId = null);
 
 public sealed record PreviewLinkMetadataRequest(string Url);
 
@@ -94,7 +101,8 @@ public sealed record RenderVideoLinkCardRequest(
     string? ImageUrl = null,
     string Layout = "large",
     string Theme = "dark",
-    string? Title = null);
+    string? Title = null,
+    Guid? VersionId = null);
 
 public sealed record VideoAssetInspectionResult(
     Guid AssetId,

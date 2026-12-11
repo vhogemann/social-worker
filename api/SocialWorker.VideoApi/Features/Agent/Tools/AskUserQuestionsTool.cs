@@ -8,7 +8,8 @@ namespace SocialWorker.VideoApi.Features.Agent.Tools;
 public sealed record AskUserQuestionsArgs(
     List<VideoAgentQuestion> Questions,
     string? ContextSummary = null,
-    Guid? ProjectId = null);
+    Guid? ProjectId = null,
+    Guid? VersionId = null);
 
 public sealed class AskUserQuestionsTool : AgentToolBase<AskUserQuestionsArgs, object>
 {
@@ -18,6 +19,7 @@ public sealed class AskUserQuestionsTool : AgentToolBase<AskUserQuestionsArgs, o
       "required": ["questions"],
       "properties": {
         "projectId": { "type": "string", "description": "Optional video project UUID (defaults to current project context)." },
+        "versionId": { "type": "string", "description": "Optional video version UUID (defaults to active version in chat context or primary Main Edit)." },
         "contextSummary": { "type": "string", "description": "Short explanation of why these decisions matter for the edit." },
         "questions": {
           "type": "array",
@@ -56,7 +58,7 @@ public sealed class AskUserQuestionsTool : AgentToolBase<AskUserQuestionsArgs, o
     }
 
     public override string Name => "ask_user_questions";
-    public override string Description => "Presents structured tap-friendly decision questions (retake preference, section cuts, aspect ratio, overlay placement) to the user in the UI.";
+    public override string Description => "Presents structured tap-friendly decision questions (retake preference, section cuts, aspect ratio, overlay placement, or Short highlight selection) to the user in the UI.";
     public override JsonElement Parameters => Schema;
 
     public override async Task<object> ExecuteAsync(AskUserQuestionsArgs args, AgentToolContext context)
@@ -69,15 +71,29 @@ public sealed class AskUserQuestionsTool : AgentToolBase<AskUserQuestionsArgs, o
         var projectId = VideoToolSchemaHelper.ResolveProjectId(args.ProjectId, context);
 
         var project = await _db.VideoProjects
+            .Include(p => p.Versions)
             .FirstOrDefaultAsync(p => p.Id == projectId && p.UserId == context.UserId, context.CancellationToken)
             ?? throw new InvalidOperationException($"Video project '{projectId}' not found.");
 
-        var batch = project.AddQuestionBatch(args.ContextSummary, args.Questions);
+        var version = await VideoToolSchemaHelper.ResolveTargetVersionAsync(
+            _db,
+            project,
+            args.VersionId,
+            context,
+            persistIfCreated: true,
+            context.CancellationToken);
+
+        var batch = version.AddQuestionBatch(args.ContextSummary, args.Questions);
+        if (version.IsPrimary)
+        {
+            project.SyncFromPrimaryVersion(version);
+        }
         await _db.SaveChangesAsync(context.CancellationToken);
 
         return new
         {
             projectId = project.Id,
+            versionId = version.Id,
             batchId = batch.BatchId,
             contextSummary = batch.ContextSummary,
             questions = batch.Questions

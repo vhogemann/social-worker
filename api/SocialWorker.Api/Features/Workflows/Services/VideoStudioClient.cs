@@ -14,6 +14,12 @@ public interface IVideoStudioClient
     Task<VideoStudioPackageDto?> GetProjectPackageAsync(
         Guid projectId,
         CancellationToken ct = default);
+
+    Task<VideoStudioPackageDto?> GetProjectPackageAsync(
+        Guid projectId,
+        Guid? versionId,
+        CancellationToken ct = default)
+        => GetProjectPackageAsync(projectId, ct);
 }
 
 public sealed class VideoStudioClient : IVideoStudioClient
@@ -43,11 +49,20 @@ public sealed class VideoStudioClient : IVideoStudioClient
             ?? [];
     }
 
-    public async Task<VideoStudioPackageDto?> GetProjectPackageAsync(
+    public Task<VideoStudioPackageDto?> GetProjectPackageAsync(
         Guid projectId,
         CancellationToken ct = default)
+        => GetProjectPackageAsync(projectId, null, ct);
+
+    public async Task<VideoStudioPackageDto?> GetProjectPackageAsync(
+        Guid projectId,
+        Guid? versionId,
+        CancellationToken ct = default)
     {
-        using var req = CreateRequest(HttpMethod.Get, $"/api/videos/internal/projects/{projectId:D}/package");
+        var uri = versionId.HasValue
+            ? $"/api/videos/internal/projects/{projectId:D}/package?versionId={versionId.Value:D}"
+            : $"/api/videos/internal/projects/{projectId:D}/package";
+        using var req = CreateRequest(HttpMethod.Get, uri);
         using var resp = await _httpClient.SendAsync(req, ct);
         if (resp.StatusCode == HttpStatusCode.NotFound)
         {

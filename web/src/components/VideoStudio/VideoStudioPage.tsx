@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -17,6 +17,7 @@ import Typography from "@mui/material/Typography";
 import AddOutlinedIcon from "@mui/icons-material/AddOutlined";
 import AddPhotoAlternateOutlinedIcon from "@mui/icons-material/AddPhotoAlternateOutlined";
 import ArrowBackOutlinedIcon from "@mui/icons-material/ArrowBackOutlined";
+import AutoAwesomeOutlinedIcon from "@mui/icons-material/AutoAwesomeOutlined";
 import CheckIcon from "@mui/icons-material/Check";
 import CloseIcon from "@mui/icons-material/Close";
 import ContentCutOutlinedIcon from "@mui/icons-material/ContentCutOutlined";
@@ -25,6 +26,7 @@ import DownloadOutlinedIcon from "@mui/icons-material/DownloadOutlined";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import LinkOutlinedIcon from "@mui/icons-material/LinkOutlined";
 import MovieFilterOutlinedIcon from "@mui/icons-material/MovieFilterOutlined";
+import QueuePlayNextOutlinedIcon from "@mui/icons-material/QueuePlayNextOutlined";
 import ReplayOutlinedIcon from "@mui/icons-material/ReplayOutlined";
 import RestoreOutlinedIcon from "@mui/icons-material/RestoreOutlined";
 import SendRoundedIcon from "@mui/icons-material/SendRounded";
@@ -32,35 +34,50 @@ import TuneOutlinedIcon from "@mui/icons-material/TuneOutlined";
 import UploadFileOutlinedIcon from "@mui/icons-material/UploadFileOutlined";
 import VideocamOutlinedIcon from "@mui/icons-material/VideocamOutlined";
 import {
+  answerVersionQuestions,
   answerVideoQuestions,
+  createVideoVersion,
   deleteVideoClip,
+  deleteVideoVersion,
   deleteVideoVisualAsset,
+  getVersionChatHistory,
   getVideoChatHistory,
   getVideoProject,
+  rebuildVersionBaselineEdl,
   rebuildVideoBaselineEdl,
   renameVideoClip,
+  restoreVersionEdlRevision,
   restoreVideoEdlRevision,
   retryVideoClipIngest,
+  streamVersionChat,
   streamVideoChat,
+  triggerBatchVideoRender,
+  triggerVersionRender,
   triggerVideoRender,
+  updateVersionEdl,
   updateVideoEdl,
   updateVideoProject,
+  updateVideoVersion,
   uploadVideoVisualAsset,
+  type CreateVideoVersionRequest,
   type LinkCardLayout,
   type VideoAgentMessage,
   type VideoAgentQuestionAnswer,
   type VideoAgentQuestionBatch,
   type VideoEdl,
   type VideoProjectDetailDto,
+  type VideoVersionSummaryDto,
   type VideoVisualAssetDto,
 } from "../../api/videos";
 import { AddLinkCardDialog } from "./AddLinkCardDialog";
 import { AgentQuestionCards } from "./AgentQuestionCards";
 import { CaptionsPanel } from "./CaptionsPanel";
+import { CreateVersionDialog } from "./CreateVersionDialog";
 import { EdlPreviewPlayer } from "./EdlPreviewPlayer";
 import { EdlTimeline } from "./EdlTimeline";
 import { ProjectSettingsDialog, type ProjectSettingsSavePayload } from "./ProjectSettingsDialog";
 import { TranscriptPanel } from "./TranscriptPanel";
+import { VersionsPanel } from "./VersionsPanel";
 import {
   addOverlayToEdl,
   formatTimecode,
@@ -75,9 +92,20 @@ const STARTER_CHAT_PROMPTS = [
   "Suggest visual overlays & link cards",
 ];
 
+const SHORT_STARTER_CHAT_PROMPTS = [
+  "Tighten the opening 3s hook",
+  "Style word-highlight captions",
+  "Add a bold title badge at the top",
+];
+
+const GENERATE_SHORTS_PROMPT =
+  "Analyze this edit and transcript, and pitch 3 to 5 strong self-contained 25-55s vertical 9:16 Short ideas (hook, topic, and timestamp range) using ask_user_questions so I can pick which ones to spin off as new versions.";
+
 export const VideoStudioPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedVersionId = searchParams.get("version");
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const addClipFileInputRef = useRef<HTMLInputElement>(null);
   const addClipCameraInputRef = useRef<HTMLInputElement>(null);
@@ -100,6 +128,7 @@ export const VideoStudioPage: React.FC = () => {
   const [sendingChat, setSendingChat] = useState(false);
   const [savingEdl, setSavingEdl] = useState(false);
   const [renderingTrigger, setRenderingTrigger] = useState(false);
+  const [batchRendering, setBatchRendering] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<UploadProgressInfo | null>(null);
   const [uploadingRaw, setUploadingRaw] = useState(false);
   const [uploadingLabel, setUploadingLabel] = useState<string | null>(null);
@@ -110,6 +139,9 @@ export const VideoStudioPage: React.FC = () => {
   const [linkCardDialogOpen, setLinkCardDialogOpen] = useState(false);
   const [settingsDialogOpen, setSettingsDialogOpen] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [createVersionOpen, setCreateVersionOpen] = useState(false);
+  const [createVersionSource, setCreateVersionSource] = useState<VideoVersionSummaryDto | null>(null);
+  const [creatingVersion, setCreatingVersion] = useState(false);
   const [seekSource, setSeekSource] = useState<{ time: number; clipId?: string | null; seq: number } | null>(null);
   const [seekTimeline, setSeekTimeline] = useState<{ time: number; seq: number } | null>(null);
 
@@ -117,13 +149,29 @@ export const VideoStudioPage: React.FC = () => {
     edlDirtyRef.current = edlDirty;
   }, [edlDirty]);
 
-  const loadAll = useCallback(async (opts?: { preserveDirtyEdl?: boolean }) => {
+  const versions = useMemo(() => detail?.versions ?? [], [detail?.versions]);
+  const activeVersion = useMemo(() => {
+    if (versions.length === 0) return null;
+    const targetId = detail?.activeVersionId ?? requestedVersionId;
+    return versions.find((v) => v.id === targetId) ?? versions.find((v) => v.isPrimary) ?? versions[0];
+  }, [versions, detail?.activeVersionId, requestedVersionId]);
+  const isSecondaryVersion = Boolean(activeVersion && !activeVersion.isPrimary);
+
+  const loadAll = useCallback(async (opts?: { preserveDirtyEdl?: boolean; versionId?: string | null }) => {
     if (!id) return;
+    const targetVersionId = opts?.versionId !== undefined ? opts.versionId : requestedVersionId;
     try {
-      const [projectData, historyData] = await Promise.all([
-        getVideoProject(id),
-        getVideoChatHistory(id),
-      ]);
+      const projectData = targetVersionId
+        ? await getVideoProject(id, targetVersionId)
+        : await getVideoProject(id);
+      const resolvedVer = (projectData.versions ?? []).find(
+        (v) => v.id === (projectData.activeVersionId ?? targetVersionId)
+      );
+      const historyData =
+        resolvedVer && !resolvedVer.isPrimary
+          ? await getVersionChatHistory(id, resolvedVer.id)
+          : await getVideoChatHistory(id);
+
       setDetail(projectData);
       if (!(opts?.preserveDirtyEdl && edlDirtyRef.current)) {
         setDraftEdl(projectData.currentEdl ?? null);
@@ -137,7 +185,7 @@ export const VideoStudioPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id, requestedVersionId]);
 
   useEffect(() => {
     void loadAll();
@@ -149,7 +197,10 @@ export const VideoStudioPage: React.FC = () => {
     const anyClipBusy = (detail.sourceClips ?? []).some(
       (c) => c.status === "Uploading" || c.status === "Ingesting"
     );
-    if (status !== "Ingesting" && status !== "Rendering" && !anyClipBusy) return;
+    const anyVersionRendering = (detail.versions ?? []).some(
+      (v) => v.status === "Rendering"
+    );
+    if (status !== "Ingesting" && status !== "Rendering" && !anyClipBusy && !anyVersionRendering) return;
 
     const timer = setInterval(() => {
       void loadAll({ preserveDirtyEdl: true });
@@ -194,7 +245,11 @@ export const VideoStudioPage: React.FC = () => {
       { id: `local_${Date.now()}`, role: "user", content: trimmed, createdAt: new Date().toISOString() },
     ]);
 
-    await runStreamTurn((cb) => streamVideoChat(id, trimmed, cb));
+    if (isSecondaryVersion && activeVersion) {
+      await runStreamTurn((cb) => streamVersionChat(id, activeVersion.id, trimmed, cb));
+    } else {
+      await runStreamTurn((cb) => streamVideoChat(id, trimmed, cb));
+    }
   };
 
   const handleSendChat = async (e: React.FormEvent) => {
@@ -210,14 +265,22 @@ export const VideoStudioPage: React.FC = () => {
     answers: VideoAgentQuestionAnswer[]
   ) => {
     if (!id || sendingChat) return;
-    await runStreamTurn((cb) => answerVideoQuestions(id, batchId, answers, cb));
+    if (isSecondaryVersion && activeVersion) {
+      await runStreamTurn((cb) => answerVersionQuestions(id, activeVersion.id, batchId, answers, cb));
+    } else {
+      await runStreamTurn((cb) => answerVideoQuestions(id, batchId, answers, cb));
+    }
   };
 
   const handleSaveTimelineEdl = useCallback(async () => {
     if (!id || !draftEdl) return;
     setSavingEdl(true);
     try {
-      await updateVideoEdl(id, draftEdl, "Manual timeline edit");
+      if (isSecondaryVersion && activeVersion) {
+        await updateVersionEdl(id, activeVersion.id, draftEdl, "Manual timeline edit");
+      } else {
+        await updateVideoEdl(id, draftEdl, "Manual timeline edit");
+      }
       setEdlDirty(false);
       await loadAll();
     } catch (err: unknown) {
@@ -225,7 +288,7 @@ export const VideoStudioPage: React.FC = () => {
     } finally {
       setSavingEdl(false);
     }
-  }, [id, draftEdl, loadAll]);
+  }, [id, draftEdl, isSecondaryVersion, activeVersion, loadAll]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -248,7 +311,11 @@ export const VideoStudioPage: React.FC = () => {
     if (!id) return;
     setSavingEdl(true);
     try {
-      await restoreVideoEdlRevision(id, revNumber);
+      if (isSecondaryVersion && activeVersion) {
+        await restoreVersionEdlRevision(id, activeVersion.id, revNumber);
+      } else {
+        await restoreVideoEdlRevision(id, revNumber);
+      }
       await loadAll();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to restore revision.");
@@ -262,7 +329,11 @@ export const VideoStudioPage: React.FC = () => {
     setSavingEdl(true);
     setError(null);
     try {
-      await rebuildVideoBaselineEdl(id);
+      if (isSecondaryVersion && activeVersion) {
+        await rebuildVersionBaselineEdl(id, activeVersion.id);
+      } else {
+        await rebuildVideoBaselineEdl(id);
+      }
       await loadAll();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to rebuild rough cut.");
@@ -277,10 +348,18 @@ export const VideoStudioPage: React.FC = () => {
     setError(null);
     try {
       if (edlDirty && draftEdl) {
-        await updateVideoEdl(id, draftEdl, "Auto-saved before render");
+        if (isSecondaryVersion && activeVersion) {
+          await updateVersionEdl(id, activeVersion.id, draftEdl, "Auto-saved before render");
+        } else {
+          await updateVideoEdl(id, draftEdl, "Auto-saved before render");
+        }
         setEdlDirty(false);
       }
-      await triggerVideoRender(id);
+      if (isSecondaryVersion && activeVersion) {
+        await triggerVersionRender(id, activeVersion.id);
+      } else {
+        await triggerVideoRender(id);
+      }
       await loadAll();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to start render.");
@@ -289,19 +368,138 @@ export const VideoStudioPage: React.FC = () => {
     }
   };
 
+  const handleRenderSpecificVersion = async (versionId: string) => {
+    if (!id || renderingTrigger) return;
+    setRenderingTrigger(true);
+    setError(null);
+    try {
+      if (activeVersion?.id === versionId && edlDirty && draftEdl) {
+        if (isSecondaryVersion) {
+          await updateVersionEdl(id, versionId, draftEdl, "Auto-saved before render");
+        } else {
+          await updateVideoEdl(id, draftEdl, "Auto-saved before render");
+        }
+        setEdlDirty(false);
+      }
+      await triggerVersionRender(id, versionId);
+      await loadAll();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to start version render.");
+    } finally {
+      setRenderingTrigger(false);
+    }
+  };
+
+  const handleBatchRender = async () => {
+    if (!id || batchRendering) return;
+    setBatchRendering(true);
+    setError(null);
+    try {
+      if (edlDirty && draftEdl) {
+        if (isSecondaryVersion && activeVersion) {
+          await updateVersionEdl(id, activeVersion.id, draftEdl, "Auto-saved before batch render");
+        } else {
+          await updateVideoEdl(id, draftEdl, "Auto-saved before batch render");
+        }
+        setEdlDirty(false);
+      }
+      await triggerBatchVideoRender(id, { includeUpToDate: false });
+      await loadAll();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to start batch render.");
+    } finally {
+      setBatchRendering(false);
+    }
+  };
+
+  const handleSelectVersion = (targetVersionId: string) => {
+    if (activeVersion?.id === targetVersionId) return;
+    if (edlDirty && !window.confirm("You have unsaved timeline changes on this version. Discard changes and switch version?")) {
+      return;
+    }
+
+    setEdlDirty(false);
+    setCurrentTimelineTime(0);
+    const target = versions.find((v) => v.id === targetVersionId);
+    if (target?.isPrimary) {
+      const next = new URLSearchParams(searchParams);
+      next.delete("version");
+      setSearchParams(next);
+    } else {
+      setSearchParams({ version: targetVersionId });
+    }
+  };
+
+  const handleCreateVersion = async (req: CreateVideoVersionRequest) => {
+    if (!id) return;
+    setCreatingVersion(true);
+    setError(null);
+    try {
+      const created = await createVideoVersion(id, req);
+      setCreateVersionOpen(false);
+      setCreateVersionSource(null);
+      setEdlDirty(false);
+      setCurrentTimelineTime(0);
+      setSearchParams({ version: created.id });
+      await loadAll({ versionId: created.id });
+    } finally {
+      setCreatingVersion(false);
+    }
+  };
+
+  const handleDeleteVersion = async (versionId: string) => {
+    if (!id) return;
+    const target = versions.find((v) => v.id === versionId);
+    if (target && !window.confirm(`Delete version "${target.title}" and its rendered output?`)) {
+      return;
+    }
+
+    setSavingEdl(true);
+    setError(null);
+    try {
+      await deleteVideoVersion(id, versionId);
+      if (activeVersion?.id === versionId) {
+        const next = new URLSearchParams(searchParams);
+        next.delete("version");
+        setSearchParams(next);
+        await loadAll({ versionId: null });
+      } else {
+        await loadAll();
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to delete version.");
+    } finally {
+      setSavingEdl(false);
+    }
+  };
+
   const handleSaveSettings = async (payload: ProjectSettingsSavePayload) => {
     if (!id) return;
     setSavingSettings(true);
     setError(null);
     try {
-      await updateVideoProject(id, payload.projectPatch);
+      if (isSecondaryVersion && activeVersion && payload.versionPatch) {
+        await updateVideoVersion(id, activeVersion.id, payload.versionPatch);
+      } else if (payload.projectPatch) {
+        await updateVideoProject(id, payload.projectPatch);
+      }
+
       const edlBase = draftEdl ?? detail?.currentEdl ?? null;
       if (edlBase && payload.edlPatch) {
-        await updateVideoEdl(
-          id,
-          { ...edlBase, ...payload.edlPatch },
-          "Updated project & output settings"
-        );
+        if (isSecondaryVersion && activeVersion) {
+          await updateVersionEdl(
+            id,
+            activeVersion.id,
+            { ...edlBase, ...payload.edlPatch },
+            "Updated version & output settings"
+          );
+        } else {
+          await updateVideoEdl(
+            id,
+            { ...edlBase, ...payload.edlPatch },
+            "Updated project & output settings"
+          );
+        }
         setEdlDirty(false);
       }
       setSettingsDialogOpen(false);
@@ -317,7 +515,9 @@ export const VideoStudioPage: React.FC = () => {
     setUploadingVisual(true);
     setError(null);
     try {
-      const asset = await uploadVideoVisualAsset(id, file);
+      const asset = isSecondaryVersion && activeVersion
+        ? await uploadVideoVisualAsset(id, file, undefined, activeVersion.id)
+        : await uploadVideoVisualAsset(id, file);
       setDetail((prev) =>
         prev
           ? {
@@ -487,12 +687,26 @@ export const VideoStudioPage: React.FC = () => {
   };
 
   const anyClipIngesting = sourceClips.some((c) => c.status === "Uploading" || c.status === "Ingesting");
+  const activeAspectRatio = activeVersion?.aspectRatio ?? project.aspectRatio;
+  const activeFramingMode = activeVersion?.framingMode ?? project.framingMode;
+  const activeTargetDuration = activeVersion?.targetDurationSeconds ?? project.targetDurationSeconds;
+  const activeStatusLabel = activeVersion ? activeVersion.status : project.status;
+  const isActiveVersionRendering = activeVersion ? activeVersion.status === "Rendering" : project.status === "Rendering";
+  const activeRenderPercent = activeVersion ? activeVersion.renderProgressPercent : project.renderProgressPercent;
+  const pendingBatchCount = versions.filter(
+    (v) => v.status !== "Rendering" && (v.status !== "Rendered" || v.needsReRender)
+  ).length;
+  const starterPrompts = activeVersion?.kind === "Short" ? SHORT_STARTER_CHAT_PROMPTS : STARTER_CHAT_PROMPTS;
+  const activeDownloadName =
+    activeVersion && !activeVersion.isPrimary
+      ? `${project.title} - ${activeVersion.title}`
+      : project.title;
 
   const canRender =
     Boolean(detail.currentEdl) &&
     project.status !== "Uploading" &&
     project.status !== "Ingesting" &&
-    project.status !== "Rendering" &&
+    !isActiveVersionRendering &&
     !renderingTrigger;
 
   return (
@@ -502,7 +716,7 @@ export const VideoStudioPage: React.FC = () => {
         justifyContent="space-between"
         alignItems={{ xs: "stretch", sm: "center" }}
         spacing={1.5}
-        sx={{ mb: 2 }}
+        sx={{ mb: 1.5 }}
       >
         <div>
           <Button
@@ -517,18 +731,21 @@ export const VideoStudioPage: React.FC = () => {
             <Typography variant="h5" sx={{ fontWeight: 700 }}>
               {project.title}
             </Typography>
-            <Chip label={project.status} size="small" color="primary" />
+            <Chip label={activeStatusLabel} size="small" color="primary" />
             <Chip
               label={
-                project.aspectRatio === "Auto"
+                activeAspectRatio === "Auto"
                   ? "Auto"
-                  : project.aspectRatio === "Portrait9x16"
+                  : activeAspectRatio === "Portrait9x16"
                     ? "9:16"
                     : "16:9"
               }
               size="small"
               variant="outlined"
             />
+            {activeVersion?.needsReRender && (
+              <Chip label="Needs re-render" size="small" color="warning" variant="outlined" />
+            )}
           </Stack>
         </div>
 
@@ -575,7 +792,8 @@ export const VideoStudioPage: React.FC = () => {
               startIcon={<DownloadOutlinedIcon />}
               component="a"
               href={detail.signedOutputUrl}
-              download={`${project.title}.mp4`}
+              download={`${activeDownloadName}.mp4`}
+              data-testid="header-download-mp4-btn"
             >
               Download Final MP4
             </Button>
@@ -586,7 +804,7 @@ export const VideoStudioPage: React.FC = () => {
               startIcon={<DownloadOutlinedIcon />}
               component="a"
               href={detail.signedSubtitlesUrl}
-              download={`${project.title}.srt`}
+              download={`${activeDownloadName}.srt`}
               data-testid="header-download-srt-btn"
             >
               Download SRT
@@ -608,7 +826,7 @@ export const VideoStudioPage: React.FC = () => {
               !project.sourceDurationSeconds ||
               project.status === "Uploading" ||
               project.status === "Ingesting" ||
-              project.status === "Rendering"
+              isActiveVersionRendering
             }
             onClick={handleRebuildBaseline}
             data-testid="rebuild-baseline-btn"
@@ -622,14 +840,99 @@ export const VideoStudioPage: React.FC = () => {
             onClick={handleRender}
             data-testid="render-final-video-btn"
           >
-            {project.status === "Rendering"
-              ? `Rendering (${project.renderProgressPercent}%)`
+            {isActiveVersionRendering
+              ? `Rendering (${activeRenderPercent}%)`
               : edlDirty
                 ? "Save & Render"
                 : "Render Final Video"}
           </Button>
         </Stack>
       </Stack>
+
+      {Boolean(detail.currentEdl || versions.length > 0) && (
+        <Card variant="outlined" sx={{ mb: 2, borderRadius: 2.5 }} data-testid="version-switcher-bar">
+          <CardContent sx={{ py: 1.25, "&:last-child": { pb: 1.25 } }}>
+            <Stack
+              direction={{ xs: "column", md: "row" }}
+              justifyContent="space-between"
+              alignItems={{ xs: "stretch", md: "center" }}
+              spacing={1}
+            >
+              <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap>
+                <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, mr: 0.5 }}>
+                  Versions:
+                </Typography>
+                {versions.map((ver) => {
+                  const isActive = ver.id === activeVersion?.id;
+                  const ratioLabel = ver.aspectRatio === "Portrait9x16" ? "9:16" : "16:9";
+                  const suffix =
+                    ver.status === "Rendering"
+                      ? ` · ${ver.renderProgressPercent}%`
+                      : ver.needsReRender
+                        ? " · Stale"
+                        : ver.status === "Rendered"
+                          ? " · Ready"
+                          : "";
+                  return (
+                    <Chip
+                      key={ver.id}
+                      size="small"
+                      clickable
+                      label={`${ver.title} (${ratioLabel}${suffix})`}
+                      color={isActive ? "primary" : ver.status === "Rendered" && !ver.needsReRender ? "success" : "default"}
+                      variant={isActive ? "filled" : "outlined"}
+                      onClick={() => handleSelectVersion(ver.id)}
+                      data-testid={`version-chip-${ver.id}`}
+                    />
+                  );
+                })}
+              </Stack>
+
+              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  startIcon={<AddOutlinedIcon />}
+                  disabled={!detail.currentEdl && versions.every((v) => v.currentEdlRevision === 0)}
+                  onClick={() => {
+                    setCreateVersionSource(activeVersion);
+                    setCreateVersionOpen(true);
+                  }}
+                  data-testid="new-version-btn"
+                >
+                  New Version
+                </Button>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  startIcon={<AutoAwesomeOutlinedIcon />}
+                  disabled={sendingChat || (!detail.currentEdl && versions.every((v) => v.currentEdlRevision === 0))}
+                  onClick={() => void sendChatMessage(GENERATE_SHORTS_PROMPT)}
+                  data-testid="generate-shorts-ai-btn"
+                >
+                  Generate Shorts (AI)
+                </Button>
+                {versions.length > 1 && (
+                  <Button
+                    size="small"
+                    variant="contained"
+                    startIcon={<QueuePlayNextOutlinedIcon />}
+                    disabled={batchRendering || pendingBatchCount === 0}
+                    onClick={() => void handleBatchRender()}
+                    data-testid="render-all-versions-btn"
+                  >
+                    {batchRendering
+                      ? "Queueing..."
+                      : pendingBatchCount > 0
+                        ? `Render All (${pendingBatchCount})`
+                        : "All Rendered"}
+                  </Button>
+                )}
+              </Stack>
+            </Stack>
+          </CardContent>
+        </Card>
+      )}
 
       {error && (
         <Alert severity="error" sx={{ mb: 2 }}>
@@ -662,24 +965,24 @@ export const VideoStudioPage: React.FC = () => {
         </Alert>
       )}
 
-      {(uploadingRaw || project.status === "Ingesting" || project.status === "Rendering" || anyClipIngesting) && (
+      {(uploadingRaw || project.status === "Ingesting" || isActiveVersionRendering || anyClipIngesting) && (
         <Box sx={{ mb: 2 }}>
           <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 0.5 }}>
             {uploadingRaw
               ? `Uploading ${uploadingLabel || "clip"}${uploadProgress ? ` (${uploadProgress.percent}%)` : "..."}`
               : anyClipIngesting && project.status === "ReadyForReview"
                 ? `Ingesting additional clip (${sourceClips.find((c) => c.status === "Ingesting")?.statusMessage || "Analyzing & transcribing"})...`
-                : project.statusMessage || project.status}
+                : activeVersion?.statusMessage || project.statusMessage || activeStatusLabel}
           </Typography>
           <LinearProgress
             variant={
               uploadingRaw && uploadProgress
                 ? "determinate"
-                : project.status === "Rendering"
+                : isActiveVersionRendering
                   ? "determinate"
                   : "indeterminate"
             }
-            value={uploadingRaw && uploadProgress ? uploadProgress.percent : project.renderProgressPercent}
+            value={uploadingRaw && uploadProgress ? uploadProgress.percent : activeRenderPercent}
           />
         </Box>
       )}
@@ -721,15 +1024,16 @@ export const VideoStudioPage: React.FC = () => {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <div className="lg:col-span-7 flex flex-col gap-4">
           <EdlPreviewPlayer
+            key={activeVersion?.id ?? project.id}
             signedProxyUrl={detail.signedProxyUrl}
             signedOutputUrl={detail.signedOutputUrl}
             edl={effectiveEdl}
             sourceClips={sourceClips}
             transcript={detail.transcript}
-            projectAspectRatio={project.aspectRatio}
-            projectFramingMode={project.framingMode}
+            projectAspectRatio={activeAspectRatio}
+            projectFramingMode={activeFramingMode}
             visualAssets={detail.visualAssets}
-            targetDurationSeconds={project.targetDurationSeconds}
+            targetDurationSeconds={activeTargetDuration}
             seekSourceSeconds={seekSource}
             seekTimelineSeconds={seekTimeline}
             onTimelineTimeChange={handleTimelineTimeChange}
@@ -764,10 +1068,12 @@ export const VideoStudioPage: React.FC = () => {
                 {messages.length === 0 && !streamingText && (
                   <Stack spacing={1.25}>
                     <Typography variant="body2" color="text.secondary">
-                      Ask the producer to trim to {Math.round(project.targetDurationSeconds / 60)} minutes, add charts, or inspect retake clusters.
+                      {isSecondaryVersion && activeVersion
+                        ? `Editing "${activeVersion.title}" (${activeAspectRatio === "Portrait9x16" ? "9:16" : "16:9"}, target ${activeTargetDuration}s).`
+                        : `Ask the producer to trim to ${Math.round(activeTargetDuration / 60)} minutes, add charts, or inspect retake clusters.`}
                     </Typography>
                     <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-                      {STARTER_CHAT_PROMPTS.map((prompt) => (
+                      {starterPrompts.map((prompt) => (
                         <Chip
                           key={prompt}
                           size="small"
@@ -889,6 +1195,7 @@ export const VideoStudioPage: React.FC = () => {
           <Tab label={`Visuals (${detail.visualAssets.length})`} />
           <Tab label={`Clips (${sourceClips.length})`} />
           <Tab label={`Revisions (${detail.revisions.length})`} />
+          <Tab label={`Versions (${versions.length || 1})`} data-testid="studio-tab-versions" />
         </Tabs>
 
         <CardContent>
@@ -1228,12 +1535,31 @@ export const VideoStudioPage: React.FC = () => {
               </Stack>
             )
           )}
+
+          {activeTab === 5 && (
+            <VersionsPanel
+              projectTitle={project.title}
+              versions={versions}
+              activeVersionId={activeVersion?.id}
+              busy={savingEdl || renderingTrigger || batchRendering || creatingVersion}
+              onSelectVersion={handleSelectVersion}
+              onRenderVersion={(vid) => void handleRenderSpecificVersion(vid)}
+              onBatchRender={() => void handleBatchRender()}
+              onCreateVersion={(src) => {
+                setCreateVersionSource(src ?? activeVersion);
+                setCreateVersionOpen(true);
+              }}
+              onGenerateShortsWithAi={() => void sendChatMessage(GENERATE_SHORTS_PROMPT)}
+              onDeleteVersion={(vid) => void handleDeleteVersion(vid)}
+            />
+          )}
         </CardContent>
       </Card>
 
       <AddLinkCardDialog
         open={linkCardDialogOpen}
         projectId={project.id}
+        versionId={isSecondaryVersion ? activeVersion?.id : null}
         hasEdl={Boolean(effectiveEdl)}
         onClose={() => setLinkCardDialogOpen(false)}
         onCreated={(asset: VideoVisualAssetDto, opts: { placeOnTimeline: boolean; layout: LinkCardLayout }) => {
@@ -1262,10 +1588,25 @@ export const VideoStudioPage: React.FC = () => {
       <ProjectSettingsDialog
         open={settingsDialogOpen}
         project={project}
+        activeVersion={activeVersion}
         edl={effectiveEdl}
         saving={savingSettings}
         onClose={() => setSettingsDialogOpen(false)}
         onSave={handleSaveSettings}
+      />
+
+      <CreateVersionDialog
+        open={createVersionOpen}
+        versions={versions}
+        defaultSourceVersion={createVersionSource ?? activeVersion}
+        sourceEdl={effectiveEdl}
+        playheadSeconds={currentTimelineTime}
+        creating={creatingVersion}
+        onClose={() => {
+          setCreateVersionOpen(false);
+          setCreateVersionSource(null);
+        }}
+        onCreate={handleCreateVersion}
       />
     </Box>
   );

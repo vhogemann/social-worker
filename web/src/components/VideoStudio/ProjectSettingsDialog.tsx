@@ -16,14 +16,17 @@ import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
 import type {
   UpdateVideoProjectRequest,
+  UpdateVideoVersionRequest,
   VideoAspectRatio,
   VideoEdl,
   VideoFramingMode,
   VideoProjectSummaryDto,
+  VideoVersionSummaryDto,
 } from "../../api/videos";
 
 export interface ProjectSettingsSavePayload {
-  projectPatch: UpdateVideoProjectRequest;
+  projectPatch?: UpdateVideoProjectRequest;
+  versionPatch?: UpdateVideoVersionRequest;
   edlPatch?: Partial<
     Pick<
       VideoEdl,
@@ -35,6 +38,7 @@ export interface ProjectSettingsSavePayload {
 export interface ProjectSettingsDialogProps {
   open: boolean;
   project: VideoProjectSummaryDto;
+  activeVersion?: VideoVersionSummaryDto | null;
   edl: VideoEdl | null;
   saving?: boolean;
   onClose: () => void;
@@ -44,22 +48,34 @@ export interface ProjectSettingsDialogProps {
 export const ProjectSettingsDialog: React.FC<ProjectSettingsDialogProps> = ({
   open,
   project,
+  activeVersion,
   edl,
   saving = false,
   onClose,
   onSave,
 }) => {
-  const [title, setTitle] = useState(project.title);
-  const [goalPrompt, setGoalPrompt] = useState(project.goalPrompt ?? "");
-  const [targetDurationSeconds, setTargetDurationSeconds] = useState(project.targetDurationSeconds);
+  const isEditingSecondaryVersion = Boolean(activeVersion && !activeVersion.isPrimary);
+  const initialTitle = isEditingSecondaryVersion ? activeVersion!.title : project.title;
+  const initialGoal = isEditingSecondaryVersion
+    ? (activeVersion!.goalPrompt ?? "")
+    : (project.goalPrompt ?? "");
+  const initialTargetDuration = isEditingSecondaryVersion
+    ? activeVersion!.targetDurationSeconds
+    : project.targetDurationSeconds;
+  const rawAspect = isEditingSecondaryVersion ? activeVersion!.aspectRatio : project.aspectRatio;
+  const initialFraming = isEditingSecondaryVersion ? activeVersion!.framingMode : project.framingMode;
+
+  const [title, setTitle] = useState(initialTitle);
+  const [goalPrompt, setGoalPrompt] = useState(initialGoal);
+  const [targetDurationSeconds, setTargetDurationSeconds] = useState(initialTargetDuration);
   const [aspectRatio, setAspectRatio] = useState<VideoAspectRatio>(
-    project.aspectRatio === "Auto"
+    rawAspect === "Auto"
       ? edl?.aspectRatio === "9:16"
         ? "Portrait9x16"
         : "Landscape16x9"
-      : project.aspectRatio
+      : rawAspect
   );
-  const [framingMode, setFramingMode] = useState<VideoFramingMode>(project.framingMode);
+  const [framingMode, setFramingMode] = useState<VideoFramingMode>(initialFraming);
 
   const [normalizeLoudness, setNormalizeLoudness] = useState(edl?.audio.normalizeLoudness ?? true);
   const [targetLufs, setTargetLufs] = useState(edl?.audio.targetLufs ?? -14);
@@ -71,29 +87,31 @@ export const ProjectSettingsDialog: React.FC<ProjectSettingsDialogProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    setTitle(project.title);
-    setGoalPrompt(project.goalPrompt ?? "");
-    setTargetDurationSeconds(project.targetDurationSeconds);
+    const secondary = Boolean(activeVersion && !activeVersion.isPrimary);
+    const nextAspect = secondary ? activeVersion!.aspectRatio : project.aspectRatio;
+    setTitle(secondary ? activeVersion!.title : project.title);
+    setGoalPrompt(secondary ? (activeVersion!.goalPrompt ?? "") : (project.goalPrompt ?? ""));
+    setTargetDurationSeconds(secondary ? activeVersion!.targetDurationSeconds : project.targetDurationSeconds);
     setAspectRatio(
-      project.aspectRatio === "Auto"
+      nextAspect === "Auto"
         ? edl?.aspectRatio === "9:16"
           ? "Portrait9x16"
           : "Landscape16x9"
-        : project.aspectRatio
+        : nextAspect
     );
-    setFramingMode(project.framingMode);
+    setFramingMode(secondary ? activeVersion!.framingMode : project.framingMode);
     setNormalizeLoudness(edl?.audio.normalizeLoudness ?? true);
     setTargetLufs(edl?.audio.targetLufs ?? -14);
     setCrossfadeMs(edl?.audio.crossfadeMs ?? 30);
     setJumpCutEnabled(edl?.jumpCutSmoothing.enabled ?? false);
     setZoomFactor(edl?.jumpCutSmoothing.alternatingZoomFactor ?? 1.08);
     setError(null);
-  }, [open, project, edl]);
+  }, [open, project, activeVersion, edl]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) {
-      setError("Project title is required.");
+      setError(isEditingSecondaryVersion ? "Version title is required." : "Project title is required.");
       return;
     }
 
@@ -104,13 +122,25 @@ export const ProjectSettingsDialog: React.FC<ProjectSettingsDialogProps> = ({
     const clampedZoom = Math.max(1.0, Math.min(1.25, zoomFactor));
 
     const payload: ProjectSettingsSavePayload = {
-      projectPatch: {
-        title: title.trim(),
-        goalPrompt: goalPrompt.trim(),
-        aspectRatio,
-        framingMode,
-        targetDurationSeconds: clampedTargetDuration,
-      },
+      ...(isEditingSecondaryVersion
+        ? {
+            versionPatch: {
+              title: title.trim(),
+              goalPrompt: goalPrompt.trim(),
+              aspectRatio,
+              framingMode,
+              targetDurationSeconds: clampedTargetDuration,
+            },
+          }
+        : {
+            projectPatch: {
+              title: title.trim(),
+              goalPrompt: goalPrompt.trim(),
+              aspectRatio,
+              framingMode,
+              targetDurationSeconds: clampedTargetDuration,
+            },
+          }),
       ...(edl
         ? {
             edlPatch: {
@@ -147,14 +177,16 @@ export const ProjectSettingsDialog: React.FC<ProjectSettingsDialogProps> = ({
       data-testid="project-settings-dialog"
     >
       <form onSubmit={handleSubmit}>
-        <DialogTitle>Project &amp; Output Settings</DialogTitle>
+        <DialogTitle>
+          {isEditingSecondaryVersion ? "Version & Output Settings" : "Project & Output Settings"}
+        </DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 0.5 }}>
             {error && <Alert severity="error">{error}</Alert>}
 
             <TextField
               size="small"
-              label="Project Title"
+              label={isEditingSecondaryVersion ? "Version Title" : "Project Title"}
               value={title}
               disabled={saving}
               onChange={(e) => setTitle(e.target.value)}

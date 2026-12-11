@@ -45,7 +45,7 @@ Status: `Active`
 5. Workflow Pausing & Archiving Lifecycle: [planning/WORKFLOW_PAUSE_AND_ARCHIVE.md](planning/WORKFLOW_PAUSE_AND_ARCHIVE.md)
 6. CI/CD Pipeline & Hetzner Cloud Production Deployment: [planning/CI_CD_HETZNER_DEPLOYMENT.md](planning/CI_CD_HETZNER_DEPLOYMENT.md), [docs/DEPLOYMENT_HETZNER.md](docs/DEPLOYMENT_HETZNER.md)
 7. Workflow & Source Export/Import Subsystem (Credential-Free Migration): [planning/WORKFLOW_EXPORT_IMPORT.md](planning/WORKFLOW_EXPORT_IMPORT.md)
-8. AI Video Editing Studio & Shared Platform Libraries (Decoupled VideoApi + FFmpeg/NVENC Sidecar + Android PWA + Workflow Source): [planning/VIDEO_EDITING_STUDIO.md](planning/VIDEO_EDITING_STUDIO.md)
+8. AI Video Editing Studio & Shared Platform Libraries (Decoupled VideoApi + FFmpeg/NVENC Sidecar + Android PWA + Multi-Version Renders & Vertical Shorts Spin-Offs + Workflow Source): [planning/VIDEO_EDITING_STUDIO.md](planning/VIDEO_EDITING_STUDIO.md)
 
 Definition of done for this phase:
 
@@ -110,7 +110,7 @@ These should remain first-class and be kept current:
 | [planning/FUNCTIONAL_TEST_HARNESS.md](planning/FUNCTIONAL_TEST_HARNESS.md) | Agent-controlled functional test harness for live stack & Bluesky ATProto out-of-band verification |
 | [planning/DASHBOARD_OVERVIEW.md](planning/DASHBOARD_OVERVIEW.md) | Overview dashboard architecture, KPI metrics, velocity time-series graphs, and low-tax database index design |
 | [planning/ENGAGEMENT_SYNC_QUEUE.md](planning/ENGAGEMENT_SYNC_QUEUE.md) | Unified multi-platform engagement sync queue, batching, tiered lookback windows, and background workers |
-| [planning/VIDEO_EDITING_STUDIO.md](planning/VIDEO_EDITING_STUDIO.md) | Decoupled AI Video Editing Studio (`SocialWorker.VideoApi`, `video-engine`, shared .NET libs, Android PWA, and `VideoStudio` workflow source) |
+| [planning/VIDEO_EDITING_STUDIO.md](planning/VIDEO_EDITING_STUDIO.md) | Decoupled AI Video Editing Studio (`SocialWorker.VideoApi` multi-version renders/Shorts, `video-engine`, shared .NET libs, Android PWA, and version-filtered `VideoStudio` workflow source) |
 
 
 

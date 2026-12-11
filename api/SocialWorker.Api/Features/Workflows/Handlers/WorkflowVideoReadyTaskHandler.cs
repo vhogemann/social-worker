@@ -67,7 +67,13 @@ public sealed class WorkflowVideoReadyTaskHandler : BackgroundTaskHandlerBase<Wo
                 continue;
             }
 
-            if (await _sourceHandler.ProcessVideoProjectAsync(workflow, videoSource, payload.VideoProjectId, ct))
+            if (await _sourceHandler.ProcessVideoProjectAsync(
+                workflow,
+                videoSource,
+                payload.VideoProjectId,
+                payload.VersionId,
+                payload.IsPrimary,
+                ct))
             {
                 triggered++;
             }

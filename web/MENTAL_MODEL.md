@@ -54,7 +54,7 @@ web/
 | `/drafts` | `DraftsPage` | Drafts library with status/stage filters |
 | `/videos` | `VideoProjectsPage` | Video Studio project library and live ingest/render status |
 | `/videos/new` | `VideoCapturePage` | Mobile camera capture and resumable chunk uploader |
-| `/videos/:id` | `VideoStudioPage` | EDL proxy preview, transcript/cut editor, visual assets, AI producer chat |
+| `/videos/:id` | `VideoStudioPage` | Multi-version EDL proxy preview, version switcher, `VersionsPanel` & `CreateVersionDialog`, transcript/cut editor, visual assets, per-version AI producer chat |
 | `/calendar` | `CalendarPage` | Visual schedule slots, queue sidebar, slot rule editor |
 | `/outbox` | `ReviewOutboxPage` | Human approval triage for scheduled drafts |
 | `/workflows` | `WorkflowsPanel` | Automated feed ingestion workflows list |
@@ -88,7 +88,7 @@ API contracts are hand-synced with the .NET backend:
 - `chat.tsx`: Native `EventSource` connection to the backend SSE streaming endpoint.
 - `schedules.ts` & `outbox.ts`: Content calendar queries, slot rules, and queue dispatch.
 - `workflows.ts`: Automated feed workflow triggers and log inspection.
-- `videos.ts`: Video Studio projects, resumable chunks, EDL revisions, renders, and AI producer SSE chat.
+- `videos.ts`: Video Studio projects, versions (`/versions`, `/render-batch`, version-scoped chat/EDL), resumable chunks, EDL revisions, renders, and AI producer SSE chat.
 
 ## Styling & Styleguide
 

@@ -30,6 +30,10 @@ export interface WorkflowSourcesSelectorProps {
   onVideoStudioRequiredTagsChange?: (tags: string) => void;
   videoStudioAttachAssets?: boolean;
   onVideoStudioAttachAssetsChange?: (attach: boolean) => void;
+  videoStudioAllowedAspectRatios?: string[];
+  onToggleVideoStudioAspectRatio?: (ratio: string) => void;
+  videoStudioAllowedVersionKinds?: string[];
+  onToggleVideoStudioVersionKind?: (kind: string) => void;
 }
 
 export const WorkflowSourcesSelector: React.FC<WorkflowSourcesSelectorProps> = ({
@@ -46,7 +50,11 @@ export const WorkflowSourcesSelector: React.FC<WorkflowSourcesSelectorProps> = (
   videoStudioRequiredTags = "",
   onVideoStudioRequiredTagsChange,
   videoStudioAttachAssets = true,
-  onVideoStudioAttachAssetsChange
+  onVideoStudioAttachAssetsChange,
+  videoStudioAllowedAspectRatios = [],
+  onToggleVideoStudioAspectRatio,
+  videoStudioAllowedVersionKinds = [],
+  onToggleVideoStudioVersionKind
 }) => {
   const [feedSearchInput, setFeedSearchInput] = useState("");
 
@@ -377,6 +385,54 @@ export const WorkflowSourcesSelector: React.FC<WorkflowSourcesSelectorProps> = (
             />
             <span className="text-foreground">Attach generated visual assets (charts, diagrams, B-roll)</span>
           </label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+            <div>
+              <span className="block text-[10px] font-mono uppercase tracking-wider text-muted mb-1">
+                Aspect Ratio Filter (optional)
+              </span>
+              <div className="flex flex-wrap gap-2">
+                {[
+                  { value: "Landscape16x9", label: "16:9 Landscape" },
+                  { value: "Portrait9x16", label: "9:16 Vertical" }
+                ].map((opt) => (
+                  <label key={opt.value} className="flex items-center gap-1.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={videoStudioAllowedAspectRatios.includes(opt.value)}
+                      onChange={() => onToggleVideoStudioAspectRatio?.(opt.value)}
+                      data-testid={`video-studio-aspect-${opt.value}`}
+                      className="rounded border-border text-accent focus:ring-0"
+                    />
+                    <span className="text-foreground">{opt.label}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+            <div>
+              <span className="block text-[10px] font-mono uppercase tracking-wider text-muted mb-1">
+                Version Kind Filter (optional)
+              </span>
+              <div className="flex flex-wrap gap-2">
+                {[
+                  { value: "Main", label: "Main" },
+                  { value: "Short", label: "Short" },
+                  { value: "Cutdown", label: "Cutdown" },
+                  { value: "Custom", label: "Custom" }
+                ].map((opt) => (
+                  <label key={opt.value} className="flex items-center gap-1.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={videoStudioAllowedVersionKinds.includes(opt.value)}
+                      onChange={() => onToggleVideoStudioVersionKind?.(opt.value)}
+                      data-testid={`video-studio-kind-${opt.value}`}
+                      className="rounded border-border text-accent focus:ring-0"
+                    />
+                    <span className="text-foreground">{opt.label}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          </div>
         </div>
       ) : (
         <div className="flex flex-col gap-2">

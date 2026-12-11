@@ -51,7 +51,7 @@ public class VideoStudioWorkflowSourceHandler : IWorkflowSourceHandler
         var processedCount = 0;
         foreach (var project in projects)
         {
-            if (await ProcessVideoProjectAsync(workflow, source, project.ProjectId, ct))
+            if (await ProcessVideoProjectAsync(workflow, source, project.ProjectId, project.VersionId, project.IsPrimary, ct))
             {
                 processedCount++;
             }
@@ -60,13 +60,22 @@ public class VideoStudioWorkflowSourceHandler : IWorkflowSourceHandler
         return processedCount;
     }
 
-    public async Task<bool> ProcessVideoProjectAsync(
+    public Task<bool> ProcessVideoProjectAsync(
         AutomationWorkflow workflow,
         AutomationWorkflowSource source,
         Guid videoProjectId,
         CancellationToken ct)
+        => ProcessVideoProjectAsync(workflow, source, videoProjectId, null, true, ct);
+
+    public async Task<bool> ProcessVideoProjectAsync(
+        AutomationWorkflow workflow,
+        AutomationWorkflowSource source,
+        Guid videoProjectId,
+        Guid? versionId,
+        bool isPrimary,
+        CancellationToken ct)
     {
-        var referenceUri = BuildSourceReference(videoProjectId);
+        var referenceUri = BuildSourceReference(videoProjectId, versionId, isPrimary);
 
         var alreadyProcessed = await _db.Drafts
             .AsNoTracking()
@@ -76,16 +85,17 @@ public class VideoStudioWorkflowSourceHandler : IWorkflowSourceHandler
         if (alreadyProcessed)
         {
             _logger.LogInformation(
-                "Video Studio project {VideoProjectId} already processed for workflow {WorkflowId}.",
+                "Video Studio project {VideoProjectId} version {VersionId} already processed for workflow {WorkflowId}.",
                 videoProjectId,
+                versionId,
                 workflow.Id);
             return false;
         }
 
-        var package = await _videoStudioClient.GetProjectPackageAsync(videoProjectId, ct);
+        var package = await _videoStudioClient.GetProjectPackageAsync(videoProjectId, versionId, ct);
         if (package is null)
         {
-            _logger.LogWarning("Video Studio project {VideoProjectId} package was not found.", videoProjectId);
+            _logger.LogWarning("Video Studio project {VideoProjectId} version {VersionId} package was not found.", videoProjectId, versionId);
             return false;
         }
 
@@ -98,15 +108,42 @@ public class VideoStudioWorkflowSourceHandler : IWorkflowSourceHandler
         if (!MatchesRequiredTags(package.Tags, config.RequiredTags))
         {
             _logger.LogInformation(
-                "Skipping Video Studio project {VideoProjectId} for workflow {WorkflowId}: required tags did not match.",
+                "Skipping Video Studio project {VideoProjectId} version {VersionId} for workflow {WorkflowId}: required tags did not match.",
                 videoProjectId,
+                versionId,
                 workflow.Id);
             return false;
         }
 
+        if (!MatchesAllowedFilter(package.AspectRatio, config.AllowedAspectRatios))
+        {
+            _logger.LogInformation(
+                "Skipping Video Studio project {VideoProjectId} version {VersionId} for workflow {WorkflowId}: aspect ratio {AspectRatio} did not match.",
+                videoProjectId,
+                versionId,
+                workflow.Id,
+                package.AspectRatio);
+            return false;
+        }
+
+        if (!MatchesAllowedFilter(package.VersionKind, config.AllowedVersionKinds))
+        {
+            _logger.LogInformation(
+                "Skipping Video Studio project {VideoProjectId} version {VersionId} for workflow {WorkflowId}: version kind {VersionKind} did not match.",
+                videoProjectId,
+                versionId,
+                workflow.Id,
+                package.VersionKind);
+            return false;
+        }
+
+        var draftTitle = package.IsPrimary || string.IsNullOrWhiteSpace(package.VersionTitle)
+            ? package.Title
+            : $"{package.Title} — {package.VersionTitle}";
+
         var canonicalDraft = Draft.Create(
             workflow.UserId,
-            package.Title,
+            draftTitle,
             null,
             SocialPlatform.Bluesky,
             automationWorkflowId: workflow.Id,
@@ -115,7 +152,7 @@ public class VideoStudioWorkflowSourceHandler : IWorkflowSourceHandler
         _db.Drafts.Add(canonicalDraft);
         await _db.SaveChangesAsync(ct);
 
-        var sourceEntity = Source.CreateUrl(referenceUri, package.Title);
+        var sourceEntity = Source.CreateUrl(referenceUri, draftTitle);
         sourceEntity.Content = BuildSourceContent(package);
         sourceEntity.Summary = $"Edited Video Studio episode ({package.OutputDurationSeconds?.ToString("F0") ?? "0"}s).";
         sourceEntity.ProcessingStatus = SourceProcessingStatus.Complete;
@@ -157,8 +194,15 @@ public class VideoStudioWorkflowSourceHandler : IWorkflowSourceHandler
         return true;
     }
 
-    public static string BuildSourceReference(Guid videoProjectId)
-        => $"videostudio://project/{videoProjectId:D}";
+    public static string BuildSourceReference(Guid videoProjectId, Guid? versionId = null, bool isPrimary = true)
+    {
+        if (isPrimary || !versionId.HasValue || versionId.Value == Guid.Empty || versionId.Value == videoProjectId)
+        {
+            return $"videostudio://project/{videoProjectId:D}";
+        }
+
+        return $"videostudio://project/{videoProjectId:D}/version/{versionId.Value:D}";
+    }
 
     private async Task TryAttachVisualAssetAsync(
         Guid userId,
@@ -227,11 +271,43 @@ public class VideoStudioWorkflowSourceHandler : IWorkflowSourceHandler
             .All(req => normalizedProjectTags.Contains(req.Trim().ToLowerInvariant()));
     }
 
+    private static bool MatchesAllowedFilter(
+        string? actualValue,
+        List<string>? allowedValues)
+    {
+        if (allowedValues is null || allowedValues.Count == 0)
+        {
+            return true;
+        }
+
+        if (string.IsNullOrWhiteSpace(actualValue))
+        {
+            return false;
+        }
+
+        var normalized = actualValue.Trim();
+        return allowedValues
+            .Where(v => !string.IsNullOrWhiteSpace(v))
+            .Any(v => string.Equals(v.Trim(), normalized, StringComparison.OrdinalIgnoreCase));
+    }
+
     private static string BuildSourceContent(VideoStudioPackageDto package)
     {
         var sb = new StringBuilder();
         sb.AppendLine($"# {package.Title}");
         sb.AppendLine();
+        if (!string.IsNullOrWhiteSpace(package.VersionTitle))
+        {
+            sb.AppendLine($"Version: {package.VersionTitle}");
+        }
+        if (!string.IsNullOrWhiteSpace(package.VersionKind))
+        {
+            sb.AppendLine($"Version Kind: {package.VersionKind}");
+        }
+        if (!string.IsNullOrWhiteSpace(package.AspectRatio))
+        {
+            sb.AppendLine($"Aspect Ratio: {package.AspectRatio}");
+        }
         if (package.OutputDurationSeconds.HasValue)
         {
             sb.AppendLine($"Duration: {package.OutputDurationSeconds.Value:F1}s");

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using SocialWorker.VideoApi.Data.Entities;
 using SocialWorker.VideoApi.Features.Edl.Models;
 
@@ -5,6 +6,8 @@ namespace SocialWorker.VideoApi.Features.Edl.Services;
 
 internal static class VideoClipEdlHelper
 {
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
     public static (IReadOnlyDictionary<Guid, double> DurationsById, Guid? DefaultClipId) BuildClipDurationMap(VideoProject project)
     {
         var ordered = project.SourceClips
@@ -68,5 +71,57 @@ internal static class VideoClipEdlHelper
             .FirstOrDefault();
 
         return edl.Segments.Any(s => (s.ClipId ?? defaultClipId) == clipId);
+    }
+
+    public static bool AnyVersionUsesClip(VideoProject project, Guid clipId)
+    {
+        var edls = CollectAllEdls(project);
+        return edls.Any(edl => ProjectUsesClip(edl, project, clipId));
+    }
+
+    public static bool AnyVersionUsesAsset(VideoProject project, Guid assetId)
+    {
+        var edls = CollectAllEdls(project);
+        return edls.Any(edl => edl.Overlays.Any(o => o.MediaAssetId == assetId));
+    }
+
+    private static IEnumerable<VideoEdl> CollectAllEdls(VideoProject project)
+    {
+        if (project.Versions.Count > 0)
+        {
+            foreach (var version in project.Versions)
+            {
+                var parsed = TryDeserializeEdl(version.CurrentEdlJson);
+                if (parsed is not null)
+                {
+                    yield return parsed;
+                }
+            }
+        }
+        else
+        {
+            var parsed = TryDeserializeEdl(project.CurrentEdlJson);
+            if (parsed is not null)
+            {
+                yield return parsed;
+            }
+        }
+    }
+
+    private static VideoEdl? TryDeserializeEdl(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<VideoEdl>(json, JsonOptions);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 }

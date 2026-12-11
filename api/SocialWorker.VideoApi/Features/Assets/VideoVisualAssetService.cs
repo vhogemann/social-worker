@@ -8,6 +8,7 @@ using SocialWorker.VideoApi.Data;
 using SocialWorker.VideoApi.Data.Entities;
 using SocialWorker.VideoApi.Features.Agent;
 using SocialWorker.VideoApi.Features.Edl.Models;
+using SocialWorker.VideoApi.Features.Edl.Services;
 using SocialWorker.VideoApi.Features.Projects;
 using SocialWorker.VideoApi.Infrastructure;
 using SocialWorker.VisualClients.Charts.Datasources.Models;
@@ -90,6 +91,15 @@ public interface IVideoVisualAssetService
         int maxDimension = 512,
         CancellationToken ct = default);
 
+    Task<VideoOperationResult<VideoAssetInspectionResult>> InspectAssetAsync(
+        Guid userId,
+        Guid projectId,
+        Guid assetId,
+        int maxDimension,
+        Guid? versionId,
+        CancellationToken ct = default)
+        => InspectAssetAsync(userId, projectId, assetId, maxDimension, ct);
+
     Task<VideoAssetDeleteResult> DeleteAssetAsync(
         Guid userId,
         Guid projectId,
@@ -150,6 +160,7 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
         CancellationToken ct = default)
     {
         var project = await _db.VideoProjects
+            .Include(p => p.Versions)
             .FirstOrDefaultAsync(p => p.Id == projectId && p.UserId == userId, ct);
 
         if (project is null)
@@ -157,6 +168,7 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
             return VisualAssetOperationResult.NotFound("Video project not found.");
         }
 
+        var targetProjectAspect = ResolveEffectiveAspectRatio(project, request.VersionId);
         var chartType = request.Type;
         var labels = request.Labels;
         var datasets = request.Datasets;
@@ -193,7 +205,7 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
             return VisualAssetOperationResult.Fail("Chart datasets cannot be empty.");
         }
 
-        var aspect = ResolveAspectRatio(request.AspectRatio, project.AspectRatio);
+        var aspect = ResolveAspectRatio(request.AspectRatio, targetProjectAspect);
         var renderRequest = new ChartRenderRequest(
             Type: chartType,
             Labels: labels,
@@ -216,7 +228,8 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
                 pngBytes,
                 specJson,
                 aspect,
-                ct);
+                ct,
+                targetAspectRatio: targetProjectAspect);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -237,6 +250,7 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
         }
 
         var project = await _db.VideoProjects
+            .Include(p => p.Versions)
             .FirstOrDefaultAsync(p => p.Id == projectId && p.UserId == userId, ct);
 
         if (project is null)
@@ -244,7 +258,8 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
             return VisualAssetOperationResult.NotFound("Video project not found.");
         }
 
-        var aspect = ResolveAspectRatio(request.AspectRatio, project.AspectRatio);
+        var targetProjectAspect = ResolveEffectiveAspectRatio(project, request.VersionId);
+        var aspect = ResolveAspectRatio(request.AspectRatio, targetProjectAspect);
         var renderRequest = new DiagramRenderRequest(
             Code: request.Code,
             Title: request.Title,
@@ -265,7 +280,8 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
                 pngBytes,
                 specJson,
                 aspect,
-                ct);
+                ct,
+                targetAspectRatio: targetProjectAspect);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -286,6 +302,7 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
         }
 
         var project = await _db.VideoProjects
+            .Include(p => p.Versions)
             .FirstOrDefaultAsync(p => p.Id == projectId && p.UserId == userId, ct);
 
         if (project is null)
@@ -295,7 +312,8 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
 
         var apiKey = await _credentialsResolver.ResolveOpenRouterApiKeyAsync(userId, ct);
 
-        var aspect = ResolveAspectRatio(request.AspectRatio, project.AspectRatio);
+        var targetProjectAspect = ResolveEffectiveAspectRatio(project, request.VersionId);
+        var aspect = ResolveAspectRatio(request.AspectRatio, targetProjectAspect);
 
         try
         {
@@ -337,7 +355,8 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
                 aspect,
                 ct,
                 width,
-                height);
+                height,
+                targetProjectAspect);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -399,6 +418,7 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
 
         var project = await _db.VideoProjects
             .Include(p => p.VisualAssets)
+            .Include(p => p.Versions)
             .FirstOrDefaultAsync(p => p.Id == projectId && p.UserId == userId, ct);
 
         if (project is null)
@@ -480,7 +500,8 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
                 ? template.Name
                 : request.Title.Trim();
             var specJson = JsonSerializer.Serialize(request);
-            var aspect = ResolveAspectRatio(null, project.AspectRatio);
+            var targetProjectAspect = ResolveEffectiveAspectRatio(project, request.VersionId);
+            var aspect = ResolveAspectRatio(null, targetProjectAspect);
 
             return await SaveVisualAssetAsync(
                 project,
@@ -489,7 +510,8 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
                 pngBytes,
                 specJson,
                 aspect,
-                ct);
+                ct,
+                targetAspectRatio: targetProjectAspect);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -523,6 +545,7 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
         }
 
         var project = await _db.VideoProjects
+            .Include(p => p.Versions)
             .FirstOrDefaultAsync(p => p.Id == projectId && p.UserId == userId, ct);
 
         if (project is null)
@@ -557,7 +580,8 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
             }
 
             await using var ms = new MemoryStream(rawBytes);
-            var targetAspect = ResolveAspectRatio(request.AspectRatio, project.AspectRatio);
+            var targetProjectAspect = ResolveEffectiveAspectRatio(project, request.VersionId);
+            var targetAspect = ResolveAspectRatio(request.AspectRatio, targetProjectAspect);
             var transformed = request.FormatToAspectRatio
                 ? await _imageEngine.FormatAspectRatioAsync(
                     ms,
@@ -581,7 +605,8 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
                 targetAspect,
                 ct,
                 transformed.Width,
-                transformed.Height);
+                transformed.Height,
+                targetProjectAspect);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -613,6 +638,7 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
         }
 
         var project = await _db.VideoProjects
+            .Include(p => p.Versions)
             .FirstOrDefaultAsync(p => p.Id == projectId && p.UserId == userId, ct);
 
         if (project is null)
@@ -634,7 +660,8 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
         try
         {
             await using var ms = new MemoryStream(rawBytes);
-            var targetAspect = ResolveAspectRatio(null, project.AspectRatio);
+            var targetProjectAspect = ResolveEffectiveAspectRatio(project, command.VersionId);
+            var targetAspect = ResolveAspectRatio(null, targetProjectAspect);
             var transformed = await _imageEngine.ResizeImageAsync(ms, mimeType, maxDimension: 1920, ct);
 
             var fallbackTitle = Path.GetFileNameWithoutExtension(command.FileName);
@@ -658,7 +685,8 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
                 targetAspect,
                 ct,
                 transformed.Width,
-                transformed.Height);
+                transformed.Height,
+                targetProjectAspect);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -679,6 +707,7 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
         }
 
         var project = await _db.VideoProjects
+            .Include(p => p.Versions)
             .FirstOrDefaultAsync(p => p.Id == projectId && p.UserId == userId, ct);
 
         if (project is null)
@@ -688,7 +717,8 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
 
         try
         {
-            var isPortrait = project.AspectRatio == VideoAspectRatio.Portrait9x16;
+            var targetProjectAspect = ResolveEffectiveAspectRatio(project, request.VersionId);
+            var isPortrait = targetProjectAspect == VideoAspectRatio.Portrait9x16;
             var options = new CodeRenderOptions(
                 FontSize: isPortrait ? 24f : 26f,
                 MinWidth: isPortrait ? 760 : 880,
@@ -706,7 +736,7 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
                 : TruncateTitle(request.Title);
 
             var specJson = JsonSerializer.Serialize(request);
-            var aspect = ResolveAspectRatio(null, project.AspectRatio);
+            var aspect = ResolveAspectRatio(null, targetProjectAspect);
             return await SaveVisualAssetAsync(
                 project,
                 VideoVisualAssetKind.CodeBlock,
@@ -714,7 +744,8 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
                 pngBytes,
                 specJson,
                 aspect,
-                ct);
+                ct,
+                targetAspectRatio: targetProjectAspect);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -767,6 +798,7 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
         }
 
         var project = await _db.VideoProjects
+            .Include(p => p.Versions)
             .FirstOrDefaultAsync(p => p.Id == projectId && p.UserId == userId, ct);
 
         if (project is null)
@@ -855,7 +887,8 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
                 HasThumbnail = !string.IsNullOrEmpty(fetch.Metadata.ThumbnailBase64)
             });
 
-            var aspect = ResolveAspectRatio(null, project.AspectRatio);
+            var targetProjectAspect = ResolveEffectiveAspectRatio(project, request.VersionId);
+            var aspect = ResolveAspectRatio(null, targetProjectAspect);
             return await SaveVisualAssetAsync(
                 project,
                 VideoVisualAssetKind.LinkCard,
@@ -863,7 +896,8 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
                 pngBytes,
                 specJson,
                 aspect,
-                ct);
+                ct,
+                targetAspectRatio: targetProjectAspect);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -872,16 +906,26 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
         }
     }
 
-    public async Task<VideoOperationResult<VideoAssetInspectionResult>> InspectAssetAsync(
+    public Task<VideoOperationResult<VideoAssetInspectionResult>> InspectAssetAsync(
         Guid userId,
         Guid projectId,
         Guid assetId,
         int maxDimension = 512,
         CancellationToken ct = default)
+        => InspectAssetAsync(userId, projectId, assetId, maxDimension, null, ct);
+
+    public async Task<VideoOperationResult<VideoAssetInspectionResult>> InspectAssetAsync(
+        Guid userId,
+        Guid projectId,
+        Guid assetId,
+        int maxDimension,
+        Guid? versionId,
+        CancellationToken ct = default)
     {
         var project = await _db.VideoProjects
             .AsNoTracking()
             .Include(p => p.VisualAssets)
+            .Include(p => p.Versions)
             .FirstOrDefaultAsync(p => p.Id == projectId && p.UserId == userId, ct);
 
         if (project is null)
@@ -905,11 +949,12 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
         var clampedDim = Math.Clamp(maxDimension, 128, 1024);
         var resized = await _imageEngine.ResizeImageAsync(stream, "image/png", clampedDim, ct);
         var base64 = Convert.ToBase64String(resized.Data);
+        var targetAspect = ResolveEffectiveAspectRatio(project, versionId);
         var displayHint = VideoOverlayLayoutGuide.ComputeAssetDisplayHint(
             asset.Width,
             asset.Height,
             asset.Kind,
-            project.AspectRatio);
+            targetAspect);
 
         return VideoOperationResult<VideoAssetInspectionResult>.Ok(new VideoAssetInspectionResult(
             asset.Id,
@@ -930,6 +975,7 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
     {
         var project = await _db.VideoProjects
             .Include(p => p.VisualAssets)
+            .Include(p => p.Versions)
             .FirstOrDefaultAsync(p => p.Id == projectId && p.UserId == userId, ct);
 
         if (project is null)
@@ -943,15 +989,10 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
             return VideoAssetDeleteResult.NotFound($"Visual asset '{assetId:D}' not found.");
         }
 
-        if (!string.IsNullOrWhiteSpace(project.CurrentEdlJson))
+        if (VideoClipEdlHelper.AnyVersionUsesAsset(project, assetId))
         {
-            var edl = JsonSerializer.Deserialize<VideoEdl>(project.CurrentEdlJson, JsonOptions);
-            var blockingOverlay = edl?.Overlays.FirstOrDefault(o => o.MediaAssetId == assetId);
-            if (blockingOverlay is not null)
-            {
-                return VideoAssetDeleteResult.Fail(
-                    $"Asset '{assetId:D}' is currently referenced by overlay '{blockingOverlay.Id}' in the active EDL. Remove it with update_video_edl first.");
-            }
+            return VideoAssetDeleteResult.Fail(
+                $"Asset '{assetId:D}' is currently referenced by an overlay in one or more project versions. Remove it with update_video_edl first.");
         }
 
         var filePath = VideoStoragePathHelper.ResolveSafePath(_studioOptions.VideosRootPath, asset.FilePath);
@@ -1046,7 +1087,8 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
         string aspectRatio,
         CancellationToken ct,
         int knownWidth = 0,
-        int knownHeight = 0)
+        int knownHeight = 0,
+        VideoAspectRatio? targetAspectRatio = null)
     {
         var (width, height) = knownWidth > 0 && knownHeight > 0
             ? (knownWidth, knownHeight)
@@ -1071,7 +1113,22 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
         await _db.SaveChangesAsync(ct);
 
         var dto = new VideoVisualAssetDto(entity, _signedUrlService);
-        return VisualAssetOperationResult.Ok(dto, relativePath, project.AspectRatio);
+        return VisualAssetOperationResult.Ok(dto, relativePath, targetAspectRatio ?? project.AspectRatio);
+    }
+
+    private static VideoAspectRatio ResolveEffectiveAspectRatio(VideoProject project, Guid? versionId)
+    {
+        if (versionId.HasValue)
+        {
+            var ver = project.Versions.FirstOrDefault(v => v.Id == versionId.Value);
+            if (ver is not null)
+            {
+                return ver.AspectRatio;
+            }
+        }
+
+        var primary = project.Versions.FirstOrDefault(v => v.IsPrimary);
+        return primary?.AspectRatio ?? project.AspectRatio;
     }
 
     private async Task<SharedTemplateRecord?> ResolveUserTemplateAsync(

@@ -7,7 +7,8 @@ namespace SocialWorker.VideoApi.Features.Agent.Tools;
 
 public sealed record ListVideoRevisionsArgs(
     Guid? ProjectId = null,
-    int Limit = 20);
+    int Limit = 20,
+    Guid? VersionId = null);
 
 public sealed class ListVideoRevisionsTool : AgentToolBase<ListVideoRevisionsArgs, object>
 {
@@ -16,6 +17,7 @@ public sealed class ListVideoRevisionsTool : AgentToolBase<ListVideoRevisionsArg
       "type": "object",
       "properties": {
         "projectId": { "type": "string", "description": "Optional video project UUID (defaults to current project context)." },
+        "versionId": { "type": "string", "description": "Optional video version UUID (defaults to active version in chat context or primary Main Edit)." },
         "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 20 }
       }
     }
@@ -29,7 +31,7 @@ public sealed class ListVideoRevisionsTool : AgentToolBase<ListVideoRevisionsArg
     }
 
     public override string Name => "list_video_revisions";
-    public override string Description => "Lists EDL revision history for the video project so you can review prior edit states or restore an earlier revision.";
+    public override string Description => "Lists EDL revision history for the video version so you can review prior edit states or restore an earlier revision.";
     public override JsonElement Parameters => Schema;
 
     public override async Task<object> ExecuteAsync(ListVideoRevisionsArgs args, AgentToolContext context)
@@ -39,18 +41,25 @@ public sealed class ListVideoRevisionsTool : AgentToolBase<ListVideoRevisionsArg
 
         var project = await _db.VideoProjects
             .AsNoTracking()
-            .Where(p => p.Id == projectId && p.UserId == context.UserId)
-            .Select(p => new { p.Id, p.CurrentEdlRevision })
-            .FirstOrDefaultAsync(context.CancellationToken);
+            .Include(p => p.Versions)
+            .FirstOrDefaultAsync(p => p.Id == projectId && p.UserId == context.UserId, context.CancellationToken);
 
         if (project is null)
         {
             throw new InvalidOperationException("Video project not found.");
         }
 
+        var version = await VideoToolSchemaHelper.ResolveTargetVersionAsync(
+            _db,
+            project,
+            args.VersionId,
+            context,
+            persistIfCreated: false,
+            context.CancellationToken);
+
         var revisions = await _db.VideoEdlRevisions
             .AsNoTracking()
-            .Where(r => r.ProjectId == projectId)
+            .Where(r => r.ProjectId == projectId && (r.VersionId == version.Id || (version.IsPrimary && r.VersionId == null)))
             .OrderByDescending(r => r.RevisionNumber)
             .Take(limit)
             .Select(r => new
@@ -66,7 +75,8 @@ public sealed class ListVideoRevisionsTool : AgentToolBase<ListVideoRevisionsArg
         return new
         {
             projectId = project.Id,
-            currentEdlRevision = project.CurrentEdlRevision,
+            versionId = version.Id,
+            currentEdlRevision = version.CurrentEdlRevision,
             revisions
         };
     }

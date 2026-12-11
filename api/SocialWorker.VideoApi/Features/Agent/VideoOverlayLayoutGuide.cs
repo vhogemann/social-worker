@@ -124,6 +124,44 @@ public static class VideoOverlayLayoutGuide
             orientationAdvice);
     }
 
+    public static bool ShouldPromotePipToSplitTop(
+        VideoVisualAssetKind? assetKind,
+        string? overlayKindText,
+        VideoAspectRatio targetAspectRatio)
+    {
+        if (targetAspectRatio != VideoAspectRatio.Portrait9x16)
+        {
+            return false;
+        }
+
+        if (assetKind is VideoVisualAssetKind.Chart
+            or VideoVisualAssetKind.Diagram
+            or VideoVisualAssetKind.TemplateCard
+            or VideoVisualAssetKind.CodeBlock
+            or VideoVisualAssetKind.LinkCard)
+        {
+            return true;
+        }
+
+        if (string.IsNullOrWhiteSpace(overlayKindText))
+        {
+            return false;
+        }
+
+        var normalized = overlayKindText.Trim().ToLowerInvariant();
+        return normalized is "chart"
+            or "diagram"
+            or "template"
+            or "templatecard"
+            or "template_card"
+            or "code"
+            or "codeblock"
+            or "code_block"
+            or "link"
+            or "linkcard"
+            or "link_card";
+    }
+
     private static int RoundEven(double value)
     {
         var n = (int)Math.Round(value, MidpointRounding.AwayFromZero);

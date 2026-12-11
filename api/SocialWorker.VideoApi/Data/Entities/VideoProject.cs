@@ -46,6 +46,7 @@ public class VideoProject
 
     public ICollection<VideoSourceClip> SourceClips { get; private set; } = new List<VideoSourceClip>();
     public ICollection<VideoUploadSession> UploadSessions { get; private set; } = new List<VideoUploadSession>();
+    public ICollection<VideoProjectVersion> Versions { get; private set; } = new List<VideoProjectVersion>();
     public ICollection<VideoEdlRevision> EdlRevisions { get; private set; } = new List<VideoEdlRevision>();
     public ICollection<VideoVisualAsset> VisualAssets { get; private set; } = new List<VideoVisualAsset>();
 
@@ -288,6 +289,47 @@ public class VideoProject
         Status = VideoProjectStatus.Failed;
         ErrorMessage = errorMessage;
         StatusMessage = TruncateStatus(errorMessage);
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    public void SyncFromPrimaryVersion(VideoProjectVersion primary)
+    {
+        ArgumentNullException.ThrowIfNull(primary);
+        if (!primary.IsPrimary)
+        {
+            return;
+        }
+
+        GoalPrompt = primary.GoalPrompt;
+        AspectRatio = primary.AspectRatio;
+        FramingMode = primary.FramingMode;
+        TargetDurationSeconds = primary.TargetDurationSeconds;
+        CurrentEdlJson = primary.CurrentEdlJson;
+        CurrentEdlRevision = primary.CurrentEdlRevision;
+        OutputVideoPath = primary.OutputVideoPath;
+        OutputDurationSeconds = primary.OutputDurationSeconds;
+        CurrentRenderJobId = primary.CurrentRenderJobId;
+        RenderProgressPercent = primary.RenderProgressPercent;
+        RenderEncoder = primary.RenderEncoder;
+        TagsJson = primary.TagsJson;
+        AgentMessagesJson = primary.AgentMessagesJson;
+        PendingQuestionsJson = primary.PendingQuestionsJson;
+        CompletedAt = primary.CompletedAt;
+
+        if (Status != VideoProjectStatus.Uploading && Status != VideoProjectStatus.Ingesting)
+        {
+            Status = primary.Status switch
+            {
+                VideoVersionStatus.Editing => VideoProjectStatus.Editing,
+                VideoVersionStatus.Rendering => VideoProjectStatus.Rendering,
+                VideoVersionStatus.Rendered => VideoProjectStatus.Rendered,
+                VideoVersionStatus.Failed => VideoProjectStatus.Failed,
+                _ => VideoProjectStatus.ReadyForReview
+            };
+            StatusMessage = primary.StatusMessage;
+            ErrorMessage = primary.ErrorMessage;
+        }
+
         UpdatedAt = DateTime.UtcNow;
     }
 

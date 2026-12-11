@@ -57,6 +57,7 @@ public static class VideoStudioEndpoints
         authed.MapGet("/projects/{id:guid}", async (
             HttpContext httpContext,
             Guid id,
+            Guid? versionId,
             IVideoProjectService service,
             CancellationToken ct) =>
         {
@@ -65,7 +66,7 @@ public static class VideoStudioEndpoints
                 return Results.Unauthorized();
             }
 
-            var result = await service.GetDetailAsync(userId, id, ct);
+            var result = await service.GetDetailAsync(userId, id, versionId, ct);
             return ToHttpResult(result);
         });
 
@@ -174,6 +175,185 @@ public static class VideoStudioEndpoints
             return Results.Accepted($"/api/videos/projects/{id}", result.Value);
         });
 
+        authed.MapGet("/projects/{id:guid}/versions", async (
+            HttpContext httpContext,
+            Guid id,
+            IVideoVersionService versionService,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await versionService.ListAsync(userId, id, ct);
+            return ToHttpResult(result);
+        });
+
+        authed.MapPost("/projects/{id:guid}/versions", async (
+            HttpContext httpContext,
+            Guid id,
+            CreateVideoVersionRequest request,
+            IVideoVersionService versionService,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await versionService.CreateAsync(userId, id, request, ct);
+            return ToHttpResult(result, createdPath: $"/api/videos/projects/{id}/versions/{result.Value?.Id}");
+        });
+
+        authed.MapGet("/projects/{id:guid}/versions/{versionId:guid}", async (
+            HttpContext httpContext,
+            Guid id,
+            Guid versionId,
+            IVideoVersionService versionService,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await versionService.GetAsync(userId, id, versionId, ct);
+            return ToHttpResult(result);
+        });
+
+        authed.MapPatch("/projects/{id:guid}/versions/{versionId:guid}", async (
+            HttpContext httpContext,
+            Guid id,
+            Guid versionId,
+            UpdateVideoVersionRequest request,
+            IVideoVersionService versionService,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await versionService.UpdateMetadataAsync(userId, id, versionId, request, ct);
+            return ToHttpResult(result);
+        });
+
+        authed.MapDelete("/projects/{id:guid}/versions/{versionId:guid}", async (
+            HttpContext httpContext,
+            Guid id,
+            Guid versionId,
+            IVideoVersionService versionService,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await versionService.DeleteAsync(userId, id, versionId, ct);
+            if (!result.IsSuccess)
+            {
+                return result.IsNotFound ? Results.NotFound(new { error = result.Error }) : Results.BadRequest(new { error = result.Error });
+            }
+
+            return Results.NoContent();
+        });
+
+        authed.MapPost("/projects/{id:guid}/versions/{versionId:guid}/edl", async (
+            HttpContext httpContext,
+            Guid id,
+            Guid versionId,
+            UpdateEdlRequest request,
+            IVideoVersionService versionService,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await versionService.UpdateEdlAsync(userId, id, versionId, request, ct);
+            return ToHttpResult(result);
+        });
+
+        authed.MapPost("/projects/{id:guid}/versions/{versionId:guid}/revisions/{revisionNumber:int}/restore", async (
+            HttpContext httpContext,
+            Guid id,
+            Guid versionId,
+            int revisionNumber,
+            IVideoVersionService versionService,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await versionService.RestoreRevisionAsync(userId, id, versionId, revisionNumber, ct);
+            return ToHttpResult(result);
+        });
+
+        authed.MapPost("/projects/{id:guid}/versions/{versionId:guid}/rebuild-baseline", async (
+            HttpContext httpContext,
+            Guid id,
+            Guid versionId,
+            RebuildBaselineRequest? request,
+            IVideoVersionService versionService,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await versionService.RebuildBaselineEdlAsync(userId, id, versionId, request, ct);
+            return ToHttpResult(result);
+        });
+
+        authed.MapPost("/projects/{id:guid}/versions/{versionId:guid}/render", async (
+            HttpContext httpContext,
+            Guid id,
+            Guid versionId,
+            TriggerRenderRequest? request,
+            IVideoVersionService versionService,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await versionService.TriggerRenderAsync(userId, id, versionId, request ?? new TriggerRenderRequest(), ct);
+            if (!result.IsSuccess)
+            {
+                return result.IsNotFound ? Results.NotFound(new { error = result.Error }) : Results.BadRequest(new { error = result.Error });
+            }
+
+            return Results.Accepted($"/api/videos/projects/{id}/versions/{versionId}", result.Value);
+        });
+
+        authed.MapPost("/projects/{id:guid}/render-batch", async (
+            HttpContext httpContext,
+            Guid id,
+            BatchRenderRequest? request,
+            IVideoVersionService versionService,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await versionService.TriggerBatchRenderAsync(userId, id, request ?? new BatchRenderRequest(), ct);
+            if (!result.IsSuccess)
+            {
+                return result.IsNotFound ? Results.NotFound(new { error = result.Error }) : Results.BadRequest(new { error = result.Error });
+            }
+
+            return Results.Accepted($"/api/videos/projects/{id}/versions", result.Value);
+        });
+
         authed.MapDelete("/projects/{id:guid}/assets/{assetId:guid}", async (
             HttpContext httpContext,
             Guid id,
@@ -255,11 +435,13 @@ public static class VideoStudioEndpoints
             }
 
             var title = form["title"].FirstOrDefault();
+            var versionIdRaw = form["versionId"].FirstOrDefault();
+            Guid? parsedVersionId = Guid.TryParse(versionIdRaw, out var vid) ? vid : null;
             await using var stream = file.OpenReadStream();
             var result = await assetService.UploadImageAsync(
                 userId,
                 id,
-                new UploadVideoImageCommand(stream, file.FileName, file.ContentType, file.Length, title),
+                new UploadVideoImageCommand(stream, file.FileName, file.ContentType, file.Length, title, parsedVersionId),
                 ct);
 
             if (!result.IsSuccess)
@@ -437,6 +619,56 @@ public static class VideoStudioEndpoints
             return result.IsSuccess ? Results.Empty : ToHttpResult(result);
         });
 
+        authed.MapGet("/projects/{id:guid}/versions/{versionId:guid}/chat", async (
+            HttpContext httpContext,
+            Guid id,
+            Guid versionId,
+            IVideoAgentService agentService,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await agentService.GetChatHistoryAsync(userId, id, versionId, ct);
+            return ToHttpResult(result);
+        });
+
+        authed.MapPost("/projects/{id:guid}/versions/{versionId:guid}/chat", async (
+            HttpContext httpContext,
+            Guid id,
+            Guid versionId,
+            VideoChatRequest request,
+            IVideoAgentService agentService,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await agentService.StreamChatAsync(userId, id, versionId, request, httpContext.Response, ct);
+            return result.IsSuccess ? Results.Empty : ToHttpResult(result);
+        });
+
+        authed.MapPost("/projects/{id:guid}/versions/{versionId:guid}/questions/answer", async (
+            HttpContext httpContext,
+            Guid id,
+            Guid versionId,
+            AnswerQuestionsRequest request,
+            IVideoAgentService agentService,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await agentService.AnswerQuestionsAsync(userId, id, versionId, request, httpContext.Response, ct);
+            return result.IsSuccess ? Results.Empty : ToHttpResult(result);
+        });
+
         app.MapGet("/api/videos/{id:guid}/proxy", async (
             HttpContext httpContext,
             Guid id,
@@ -475,6 +707,45 @@ public static class VideoStudioEndpoints
             CancellationToken ct) =>
         {
             return await StreamProtectedMediaAsync(httpContext, id, "output", null, expires, sig, urlService, db, service, ct);
+        }).AllowAnonymous();
+
+        app.MapGet("/api/videos/{id:guid}/versions/{versionId:guid}/output", async (
+            HttpContext httpContext,
+            Guid id,
+            Guid versionId,
+            long? expires,
+            string? sig,
+            ISignedMediaUrlService urlService,
+            VideoStudioDbContext db,
+            IVideoVersionService versionService,
+            CancellationToken ct) =>
+        {
+            var authorized = false;
+
+            if (expires.HasValue && !string.IsNullOrWhiteSpace(sig))
+            {
+                authorized = urlService.ValidateSignature(id, "version-output", versionId.ToString("D"), expires.Value, sig);
+            }
+
+            if (!authorized && httpContext.User.TryGetUserId(out var userId))
+            {
+                authorized = await db.VideoProjects
+                    .AsNoTracking()
+                    .AnyAsync(p => p.Id == id && p.UserId == userId, ct);
+            }
+
+            if (!authorized)
+            {
+                return Results.Unauthorized();
+            }
+
+            var media = await versionService.ResolveOutputFileAsync(id, versionId, ct);
+            if (media is null)
+            {
+                return Results.NotFound();
+            }
+
+            return Results.File(media.Value.FullPath, contentType: media.Value.ContentType, enableRangeProcessing: true);
         }).AllowAnonymous();
 
         app.MapGet("/api/videos/{id:guid}/assets/{assetId:guid}", async (
@@ -532,6 +803,48 @@ public static class VideoStudioEndpoints
                 fileDownloadName: srt.Value.FileName);
         }).AllowAnonymous();
 
+        app.MapGet("/api/videos/{id:guid}/versions/{versionId:guid}/subtitles.srt", async (
+            HttpContext httpContext,
+            Guid id,
+            Guid versionId,
+            long? expires,
+            string? sig,
+            ISignedMediaUrlService urlService,
+            VideoStudioDbContext db,
+            IVideoVersionService versionService,
+            CancellationToken ct) =>
+        {
+            var authorized = false;
+
+            if (expires.HasValue && !string.IsNullOrWhiteSpace(sig))
+            {
+                authorized = urlService.ValidateSignature(id, "version-subtitles", versionId.ToString("D"), expires.Value, sig);
+            }
+
+            if (!authorized && httpContext.User.TryGetUserId(out var userId))
+            {
+                authorized = await db.VideoProjects
+                    .AsNoTracking()
+                    .AnyAsync(p => p.Id == id && p.UserId == userId, ct);
+            }
+
+            if (!authorized)
+            {
+                return Results.Unauthorized();
+            }
+
+            var srt = await versionService.BuildSubtitlesSrtAsync(id, versionId, ct);
+            if (srt is null)
+            {
+                return Results.NotFound();
+            }
+
+            return Results.File(
+                Encoding.UTF8.GetBytes(srt.Value.Content),
+                contentType: "application/x-subrip; charset=utf-8",
+                fileDownloadName: srt.Value.FileName);
+        }).AllowAnonymous();
+
         var internalGroup = app.MapGroup("/api/videos/internal").AllowAnonymous();
 
         internalGroup.MapGet("/projects/rendered", async (
@@ -553,6 +866,7 @@ public static class VideoStudioEndpoints
         internalGroup.MapGet("/projects/{id:guid}/package", async (
             HttpContext httpContext,
             Guid id,
+            Guid? versionId,
             IOptions<VideoStudioOptions> options,
             IVideoProjectService service,
             CancellationToken ct) =>
@@ -562,7 +876,7 @@ public static class VideoStudioEndpoints
                 return Results.Unauthorized();
             }
 
-            var result = await service.GetPackageInternalAsync(id, ct);
+            var result = await service.GetPackageInternalAsync(id, versionId, ct);
             return ToHttpResult(result);
         });
 

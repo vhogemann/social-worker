@@ -37,9 +37,9 @@ api/
 │   └── Infrastructure/                # Cross-cutting concerns (Auth, Llm, Markdown, Platforms, Security, Services)
 ├── SocialWorker.VideoApi/             # Dedicated Video Editing Studio Minimal API (port 8105)
 │   ├── Program.cs                     # JWT Bearer auth, DbUp ("VideoStudioSchemaVersions"), worker "worker-video", MCP `/api/videos/mcp`
-│   ├── Data/                          # VideoStudioDbContext : IBackgroundTaskDbContext & 0001_init_video_studio.sql
-│   └── Features/                      # Resumable uploads, EDL builder/validator, media pipeline, visual assets, AI editing agent & 7 tools
-└── SocialWorker.*.Tests/              # Unit & integration test suites (1126 tests total)
+│   ├── Data/                          # VideoStudioDbContext : IBackgroundTaskDbContext & 0001..0003 migrations (`VideoProjectVersions`, `VideoSourceClips`)
+│   └── Features/                      # Resumable uploads, EDL builder/validator/deriver, VideoVersionService (multi-version & batch render), media pipeline, visual assets, per-version AI agent & version tools (`list_video_versions`, `create_video_version`, `update_video_version`, `delete_video_version`)
+└── SocialWorker.*.Tests/              # Unit & integration test suites (1188 tests total)
 ```
 
 ### Entry & Startup Sequence

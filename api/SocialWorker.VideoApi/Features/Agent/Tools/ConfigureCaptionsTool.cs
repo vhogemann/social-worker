@@ -20,7 +20,8 @@ public sealed record ConfigureCaptionsArgs(
     string? HighlightColor = null,
     List<VideoEdlCaptionCueOverride>? CueOverrides = null,
     bool ClearCueOverrides = false,
-    string? Summary = null);
+    string? Summary = null,
+    Guid? VersionId = null);
 
 public sealed class ConfigureCaptionsTool : AgentToolBase<ConfigureCaptionsArgs, object>
 {
@@ -30,6 +31,7 @@ public sealed class ConfigureCaptionsTool : AgentToolBase<ConfigureCaptionsArgs,
       "type": "object",
       "properties": {
         "projectId": { "type": "string", "description": "Optional video project UUID (defaults to current project context)." },
+        "versionId": { "type": "string", "description": "Optional video version UUID (defaults to active version in chat context or primary Main Edit)." },
         "enabled": { "type": "boolean", "description": "Enable or disable burned-in captions on the video." },
         "style": { "type": "string", "enum": ["word_highlight", "bold_outline", "clean_bar"], "description": "Caption visual style preset." },
         "position": { "type": "string", "enum": ["bottom", "center", "top"], "description": "Vertical placement of burned-in captions." },
@@ -77,15 +79,24 @@ public sealed class ConfigureCaptionsTool : AgentToolBase<ConfigureCaptionsArgs,
         var project = await _db.VideoProjects
             .Include(p => p.SourceClips)
             .Include(p => p.VisualAssets)
+            .Include(p => p.Versions)
             .FirstOrDefaultAsync(p => p.Id == projectId && p.UserId == context.UserId, context.CancellationToken)
             ?? throw new InvalidOperationException($"Video project '{projectId}' not found.");
 
-        if (string.IsNullOrWhiteSpace(project.CurrentEdlJson))
+        var version = await VideoToolSchemaHelper.ResolveTargetVersionAsync(
+            _db,
+            project,
+            args.VersionId,
+            context,
+            persistIfCreated: true,
+            context.CancellationToken);
+
+        if (string.IsNullOrWhiteSpace(version.CurrentEdlJson))
         {
-            throw new InvalidOperationException("Project does not have an active EDL yet.");
+            throw new InvalidOperationException("Version does not have an active EDL yet.");
         }
 
-        var existingEdl = JsonSerializer.Deserialize<VideoEdl>(project.CurrentEdlJson, JsonOptions)
+        var existingEdl = JsonSerializer.Deserialize<VideoEdl>(version.CurrentEdlJson, JsonOptions)
             ?? throw new InvalidOperationException("Current EDL could not be deserialized.");
 
         var currentCaptions = existingEdl.Captions ?? new VideoEdlCaptionSettings();
@@ -134,12 +145,7 @@ public sealed class ConfigureCaptionsTool : AgentToolBase<ConfigureCaptionsArgs,
             throw new InvalidOperationException("Caption configuration failed validation: " + string.Join("; ", validation.Errors));
         }
 
-        var maxRev = await _db.VideoEdlRevisions
-            .Where(r => r.ProjectId == project.Id)
-            .Select(r => (int?)r.RevisionNumber)
-            .MaxAsync(context.CancellationToken);
-
-        var nextRevision = (maxRev ?? 0) + 1;
+        var nextRevision = await VideoToolSchemaHelper.GetNextVersionRevisionNumberAsync(_db, version, context.CancellationToken);
         var edlJson = JsonSerializer.Serialize(updatedEdl, JsonOptions);
         var summary = string.IsNullOrWhiteSpace(args.Summary)
             ? (nextCaptions.Enabled ? $"Enabled {nextCaptions.Style} captions" : "Updated caption settings")
@@ -151,15 +157,21 @@ public sealed class ConfigureCaptionsTool : AgentToolBase<ConfigureCaptionsArgs,
             VideoEdlRevisionAuthor.Agent,
             summary,
             edlJson,
-            validation.EstimatedDurationSeconds);
+            validation.EstimatedDurationSeconds,
+            version.Id);
 
         _db.VideoEdlRevisions.Add(revision);
-        project.ApplyEdlRevision(edlJson, nextRevision);
+        version.ApplyEdlRevision(edlJson, nextRevision);
+        if (version.IsPrimary)
+        {
+            project.SyncFromPrimaryVersion(version);
+        }
         await _db.SaveChangesAsync(context.CancellationToken);
 
         return new
         {
             projectId = project.Id,
+            versionId = version.Id,
             revisionNumber = nextRevision,
             captions = nextCaptions,
             summary

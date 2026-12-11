@@ -8,7 +8,8 @@ public sealed record RenderVideoTemplateArgs(
     string TemplateId,
     Dictionary<string, string>? Slots = null,
     string? Title = null,
-    Guid? ProjectId = null);
+    Guid? ProjectId = null,
+    Guid? VersionId = null);
 
 public sealed class RenderVideoTemplateTool : AgentToolBase<RenderVideoTemplateArgs, object>
 {
@@ -18,6 +19,7 @@ public sealed class RenderVideoTemplateTool : AgentToolBase<RenderVideoTemplateA
       "required": ["templateId"],
       "properties": {
         "projectId": { "type": "string", "description": "Optional video project UUID (defaults to current project context)." },
+        "versionId": { "type": "string", "description": "Optional video version UUID (defaults to active version in chat context or primary Main Edit)." },
         "templateId": { "type": "string", "description": "Exact template UUID or exact template name from list_video_templates." },
         "slots": {
           "type": "object",
@@ -43,6 +45,7 @@ public sealed class RenderVideoTemplateTool : AgentToolBase<RenderVideoTemplateA
     public override async Task<object> ExecuteAsync(RenderVideoTemplateArgs args, AgentToolContext context)
     {
         var projectId = VideoToolSchemaHelper.ResolveProjectId(args.ProjectId, context);
+        var versionId = VideoToolSchemaHelper.ResolveVersionId(args.VersionId, context);
 
         var result = await _assetService.RenderTemplateAsync(
             context.UserId,
@@ -50,7 +53,8 @@ public sealed class RenderVideoTemplateTool : AgentToolBase<RenderVideoTemplateA
             new RenderVideoTemplateRequest(
                 TemplateId: args.TemplateId,
                 Slots: args.Slots,
-                Title: args.Title),
+                Title: args.Title,
+                VersionId: versionId),
             context.CancellationToken);
 
         if (!result.IsSuccess || result.Asset is null)

@@ -14,6 +14,7 @@ public class VideoStudioDbContext : DbContext, IBackgroundTaskDbContext
 
     public DbSet<BackgroundTask> BackgroundTasks => Set<BackgroundTask>();
     public DbSet<VideoProject> VideoProjects => Set<VideoProject>();
+    public DbSet<VideoProjectVersion> VideoProjectVersions => Set<VideoProjectVersion>();
     public DbSet<VideoSourceClip> VideoSourceClips => Set<VideoSourceClip>();
     public DbSet<VideoUploadSession> VideoUploadSessions => Set<VideoUploadSession>();
     public DbSet<VideoEdlRevision> VideoEdlRevisions => Set<VideoEdlRevision>();
@@ -94,15 +95,50 @@ public class VideoStudioDbContext : DbContext, IBackgroundTaskDbContext
                 .OnDelete(DeleteBehavior.Cascade);
         });
 
+        modelBuilder.Entity<VideoProjectVersion>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Title).HasMaxLength(200);
+            e.Property(x => x.GoalPrompt).HasColumnType("text");
+            e.Property(x => x.StatusMessage).HasMaxLength(1000);
+            e.Property(x => x.ErrorMessage).HasColumnType("text");
+            e.Property(x => x.CurrentEdlJson).HasColumnType("text");
+            e.Property(x => x.OutputVideoPath).HasMaxLength(500);
+            e.Property(x => x.CurrentRenderJobId).HasMaxLength(100);
+            e.Property(x => x.RenderEncoder).HasMaxLength(64);
+            e.Property(x => x.TagsJson).HasColumnType("text");
+            e.Property(x => x.AgentMessagesJson).HasColumnType("text");
+            e.Property(x => x.PendingQuestionsJson).HasColumnType("text");
+            e.HasIndex(x => new { x.ProjectId, x.VersionIndex });
+            e.HasIndex(x => x.ProjectId)
+                .IsUnique()
+                .HasFilter(Database.IsNpgsql() ? "\"IsPrimary\" = true" : "\"IsPrimary\" = 1");
+            e.HasOne(x => x.Project)
+                .WithMany(x => x.Versions)
+                .HasForeignKey(x => x.ProjectId)
+                .OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.SourceVersion)
+                .WithMany()
+                .HasForeignKey(x => x.SourceVersionId)
+                .OnDelete(DeleteBehavior.SetNull);
+        });
+
         modelBuilder.Entity<VideoEdlRevision>(e =>
         {
             e.HasKey(x => x.Id);
             e.Property(x => x.Summary).HasMaxLength(500);
             e.Property(x => x.EdlJson).HasColumnType("text");
-            e.HasIndex(x => new { x.ProjectId, x.RevisionNumber }).IsUnique();
+            e.HasIndex(x => x.ProjectId);
+            e.HasIndex(x => new { x.VersionId, x.RevisionNumber })
+                .IsUnique()
+                .HasFilter("\"VersionId\" IS NOT NULL");
             e.HasOne(x => x.Project)
                 .WithMany(x => x.EdlRevisions)
                 .HasForeignKey(x => x.ProjectId)
+                .OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.Version)
+                .WithMany(x => x.EdlRevisions)
+                .HasForeignKey(x => x.VersionId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
 

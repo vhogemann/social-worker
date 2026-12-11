@@ -9,7 +9,10 @@ using SocialWorker.VideoApi.Infrastructure;
 
 namespace SocialWorker.VideoApi.Features.Agent.Tools;
 
-public sealed record GetVideoStateArgs(Guid? ProjectId = null, bool IncludeTranscriptSegments = true);
+public sealed record GetVideoStateArgs(
+    Guid? ProjectId = null,
+    bool IncludeTranscriptSegments = true,
+    Guid? VersionId = null);
 
 public sealed class GetVideoStateTool : AgentToolBase<GetVideoStateArgs, object>
 {
@@ -19,6 +22,7 @@ public sealed class GetVideoStateTool : AgentToolBase<GetVideoStateArgs, object>
       "type": "object",
       "properties": {
         "projectId": { "type": "string", "description": "Optional video project UUID (defaults to current project context)." },
+        "versionId": { "type": "string", "description": "Optional video version UUID (defaults to active version in chat context or primary Main Edit)." },
         "includeTranscriptSegments": { "type": "boolean", "description": "Whether to include timestamped transcript segments." }
       }
     }
@@ -45,7 +49,7 @@ public sealed class GetVideoStateTool : AgentToolBase<GetVideoStateArgs, object>
     }
 
     public override string Name => "get_video_state";
-    public override string Description => "Inspects the video project metadata, source and target duration, current EDL, silence count, retake clusters, visual assets, pending user questions, and transcript segments.";
+    public override string Description => "Inspects the video project metadata, active version, sibling versions, source and target duration, current EDL, silence count, retake clusters, visual assets, pending user questions, and transcript segments.";
     public override JsonElement Parameters => Schema;
 
     public override async Task<object> ExecuteAsync(GetVideoStateArgs args, AgentToolContext context)
@@ -56,12 +60,21 @@ public sealed class GetVideoStateTool : AgentToolBase<GetVideoStateArgs, object>
             .AsNoTracking()
             .Include(p => p.SourceClips)
             .Include(p => p.VisualAssets)
+            .Include(p => p.Versions)
             .FirstOrDefaultAsync(p => p.Id == projectId && p.UserId == context.UserId, context.CancellationToken)
             ?? throw new InvalidOperationException($"Video project '{projectId}' not found.");
 
-        var edl = string.IsNullOrWhiteSpace(project.CurrentEdlJson)
+        var activeVersion = await VideoToolSchemaHelper.ResolveTargetVersionAsync(
+            _db,
+            project,
+            args.VersionId,
+            context,
+            persistIfCreated: false,
+            context.CancellationToken);
+
+        var edl = string.IsNullOrWhiteSpace(activeVersion.CurrentEdlJson)
             ? null
-            : JsonSerializer.Deserialize<VideoEdl>(project.CurrentEdlJson, JsonOptions);
+            : JsonSerializer.Deserialize<VideoEdl>(activeVersion.CurrentEdlJson, JsonOptions);
 
         var silences = JsonSerializer.Deserialize<List<SilenceIntervalDto>>(project.SilenceIntervalsJson, JsonOptions) ?? [];
         var transcript = await _packageBuilder.LoadTranscriptAsync(project, context.CancellationToken);
@@ -103,22 +116,48 @@ public sealed class GetVideoStateTool : AgentToolBase<GetVideoStateArgs, object>
             : [];
 
         var estimatedDuration = edl?.Segments.Sum(s => Math.Max(0, s.SourceEnd - s.SourceStart)) ?? 0;
-        var (canvasW, canvasH) = VideoOverlayLayoutGuide.GetCanvasDimensions(project.AspectRatio);
+        var (canvasW, canvasH) = VideoOverlayLayoutGuide.GetCanvasDimensions(activeVersion.AspectRatio);
+
+        var versionsSummary = project.Versions
+            .OrderBy(v => v.VersionIndex)
+            .Select(v => new
+            {
+                versionId = v.Id,
+                title = v.Title,
+                kind = v.Kind.ToString(),
+                isPrimary = v.IsPrimary,
+                aspectRatio = v.AspectRatio.ToString(),
+                framingMode = v.FramingMode.ToString(),
+                targetDurationSeconds = v.TargetDurationSeconds,
+                status = v.Status.ToString(),
+                currentEdlRevision = v.CurrentEdlRevision,
+                renderedEdlRevision = v.RenderedEdlRevision,
+                needsReRender = v.IsRenderStale(),
+                outputDurationSeconds = v.OutputDurationSeconds
+            })
+            .ToList();
 
         return new
         {
             projectId = project.Id,
             title = project.Title,
-            goalPrompt = project.GoalPrompt,
+            goalPrompt = activeVersion.GoalPrompt ?? project.GoalPrompt,
             status = project.Status.ToString(),
-            aspectRatio = project.AspectRatio.ToString(),
-            framingMode = project.FramingMode.ToString(),
+            activeVersionId = activeVersion.Id,
+            activeVersionTitle = activeVersion.Title,
+            activeVersionKind = activeVersion.Kind.ToString(),
+            isPrimaryVersion = activeVersion.IsPrimary,
+            aspectRatio = activeVersion.AspectRatio.ToString(),
+            framingMode = activeVersion.FramingMode.ToString(),
             canvasDimensions = $"{canvasW}x{canvasH}",
-            targetDurationSeconds = project.TargetDurationSeconds,
+            targetDurationSeconds = activeVersion.TargetDurationSeconds,
             sourceDurationSeconds = project.SourceDurationSeconds,
-            currentEdlRevision = project.CurrentEdlRevision,
+            currentEdlRevision = activeVersion.CurrentEdlRevision,
+            renderedEdlRevision = activeVersion.RenderedEdlRevision,
+            needsReRender = activeVersion.IsRenderStale(),
             estimatedEditedDurationSeconds = Math.Round(estimatedDuration, 3),
             currentEdl = edl,
+            versions = versionsSummary,
             sourceClips,
             silenceIntervalCount = silences.Count,
             retakeClusters = retakes,
@@ -131,7 +170,7 @@ public sealed class GetVideoStateTool : AgentToolBase<GetVideoStateArgs, object>
                         a.Width,
                         a.Height,
                         a.Kind,
-                        project.AspectRatio);
+                        activeVersion.AspectRatio);
                     return new
                     {
                         id = dto.Id,
@@ -145,7 +184,7 @@ public sealed class GetVideoStateTool : AgentToolBase<GetVideoStateArgs, object>
                     };
                 })
                 .ToList(),
-            pendingQuestions = project.GetQuestionBatches().Where(b => !b.IsAnswered).ToList(),
+            pendingQuestions = activeVersion.GetQuestionBatches().Where(b => !b.IsAnswered).ToList(),
             captionCueCount = captionCues.Count,
             captionCues = args.IncludeTranscriptSegments
                 ? captionCues.Select(c => new { c.Index, c.Start, c.End, c.Text, c.IsOverridden, c.IsHidden }).ToList()
