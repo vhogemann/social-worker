@@ -56,6 +56,9 @@ export const ProjectSettingsDialog: React.FC<ProjectSettingsDialogProps> = ({
 }) => {
   const isEditingSecondaryVersion = Boolean(activeVersion && !activeVersion.isPrimary);
   const initialTitle = isEditingSecondaryVersion ? activeVersion!.title : project.title;
+  const initialDescription = isEditingSecondaryVersion
+    ? (activeVersion!.description ?? "")
+    : (project.description ?? "");
   const initialGoal = isEditingSecondaryVersion
     ? (activeVersion!.goalPrompt ?? "")
     : (project.goalPrompt ?? "");
@@ -66,6 +69,7 @@ export const ProjectSettingsDialog: React.FC<ProjectSettingsDialogProps> = ({
   const initialFraming = isEditingSecondaryVersion ? activeVersion!.framingMode : project.framingMode;
 
   const [title, setTitle] = useState(initialTitle);
+  const [description, setDescription] = useState(initialDescription);
   const [goalPrompt, setGoalPrompt] = useState(initialGoal);
   const [targetDurationSeconds, setTargetDurationSeconds] = useState(initialTargetDuration);
   const [aspectRatio, setAspectRatio] = useState<VideoAspectRatio>(
@@ -90,6 +94,7 @@ export const ProjectSettingsDialog: React.FC<ProjectSettingsDialogProps> = ({
     const secondary = Boolean(activeVersion && !activeVersion.isPrimary);
     const nextAspect = secondary ? activeVersion!.aspectRatio : project.aspectRatio;
     setTitle(secondary ? activeVersion!.title : project.title);
+    setDescription(secondary ? (activeVersion!.description ?? "") : (project.description ?? ""));
     setGoalPrompt(secondary ? (activeVersion!.goalPrompt ?? "") : (project.goalPrompt ?? ""));
     setTargetDurationSeconds(secondary ? activeVersion!.targetDurationSeconds : project.targetDurationSeconds);
     setAspectRatio(
@@ -126,6 +131,7 @@ export const ProjectSettingsDialog: React.FC<ProjectSettingsDialogProps> = ({
         ? {
             versionPatch: {
               title: title.trim(),
+              description: description.trim(),
               goalPrompt: goalPrompt.trim(),
               aspectRatio,
               framingMode,
@@ -135,6 +141,7 @@ export const ProjectSettingsDialog: React.FC<ProjectSettingsDialogProps> = ({
         : {
             projectPatch: {
               title: title.trim(),
+              description: description.trim(),
               goalPrompt: goalPrompt.trim(),
               aspectRatio,
               framingMode,
@@ -191,6 +198,18 @@ export const ProjectSettingsDialog: React.FC<ProjectSettingsDialogProps> = ({
               disabled={saving}
               onChange={(e) => setTitle(e.target.value)}
               inputProps={{ "data-testid": "settings-title-input" }}
+              fullWidth
+            />
+
+            <TextField
+              size="small"
+              label="Description"
+              value={description}
+              disabled={saving}
+              onChange={(e) => setDescription(e.target.value)}
+              multiline
+              minRows={3}
+              inputProps={{ maxLength: 5000, "data-testid": "settings-description-input" }}
               fullWidth
             />
 

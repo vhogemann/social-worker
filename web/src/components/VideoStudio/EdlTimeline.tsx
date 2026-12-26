@@ -95,6 +95,7 @@ const TRACK_LABEL_WIDTH = 104;
 
 const LAYOUT_COLORS: Record<string, string> = {
   fullscreen: "#6366f1",
+  fullscreen_transparent: "#a855f7",
   split_top: "#0ea5e9",
   pip_top_right: "#10b981",
   pip_bottom_right: "#14b8a6",
@@ -122,6 +123,7 @@ const TEXT_POSITION_LABELS: Record<TextOverlayPosition, string> = {
 
 const LAYOUT_LABELS: Record<OverlayLayout, string> = {
   fullscreen: "Fullscreen",
+  fullscreen_transparent: "Full Frame (Transparent)",
   split_top: "Split Top",
   pip_top_right: "PiP Top Right",
   pip_bottom_right: "PiP Bottom Right",

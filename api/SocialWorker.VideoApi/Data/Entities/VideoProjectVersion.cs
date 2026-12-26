@@ -16,6 +16,7 @@ public class VideoProjectVersion
     public bool IsPrimary { get; private set; }
     public int VersionIndex { get; private set; }
     public string Title { get; private set; } = string.Empty;
+    public string? Description { get; private set; }
     public VideoVersionKind Kind { get; private set; }
     public string? GoalPrompt { get; private set; }
     public VideoAspectRatio AspectRatio { get; private set; }
@@ -56,7 +57,8 @@ public class VideoProjectVersion
         Guid? sourceVersionId = null,
         int? sourceEdlRevision = null,
         bool isPrimary = false,
-        Guid? explicitId = null)
+        Guid? explicitId = null,
+        string? description = null)
     {
         if (projectId == Guid.Empty)
         {
@@ -91,6 +93,7 @@ public class VideoProjectVersion
             IsPrimary = isPrimary,
             VersionIndex = versionIndex,
             Title = normalizedTitle,
+            Description = NormalizeDescription(description),
             Kind = isPrimary ? VideoVersionKind.Main : kind,
             GoalPrompt = string.IsNullOrWhiteSpace(goalPrompt) ? null : goalPrompt.Trim(),
             AspectRatio = aspectRatio,
@@ -131,6 +134,7 @@ public class VideoProjectVersion
             IsPrimary = true,
             VersionIndex = 1,
             Title = "Main Edit",
+            Description = project.Description,
             Kind = VideoVersionKind.Main,
             GoalPrompt = project.GoalPrompt,
             AspectRatio = project.AspectRatio,
@@ -167,12 +171,18 @@ public class VideoProjectVersion
         int? targetDurationSeconds,
         IEnumerable<string>? tags,
         int? sourceWidth = null,
-        int? sourceHeight = null)
+        int? sourceHeight = null,
+        string? description = null)
     {
         if (!string.IsNullOrWhiteSpace(title))
         {
             var trimmed = title.Trim();
             Title = trimmed.Length > 200 ? trimmed[..200] : trimmed;
+        }
+
+        if (description is not null)
+        {
+            Description = NormalizeDescription(description);
         }
 
         if (kind.HasValue && !IsPrimary)
@@ -210,6 +220,23 @@ public class VideoProjectVersion
         if (tags is not null)
         {
             TagsJson = SerializeTags(tags);
+        }
+
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    public void ApplyGeneratedMetadata(string? title, string? description, bool overwriteTitle = false)
+    {
+        if (!IsPrimary && !string.IsNullOrWhiteSpace(title)
+            && (overwriteTitle || string.IsNullOrWhiteSpace(Title) || Title.StartsWith("Version ", StringComparison.OrdinalIgnoreCase)))
+        {
+            var trimmed = title.Trim();
+            Title = trimmed.Length > 200 ? trimmed[..200] : trimmed;
+        }
+
+        if (!string.IsNullOrWhiteSpace(description))
+        {
+            Description = NormalizeDescription(description);
         }
 
         UpdatedAt = DateTime.UtcNow;
@@ -437,6 +464,19 @@ public class VideoProjectVersion
             .ToList();
 
         return JsonSerializer.Serialize(normalized);
+    }
+
+    private static string? NormalizeDescription(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        var normalized = value.Replace("\r\n", "\n", StringComparison.Ordinal).Trim();
+        return normalized.Length > VideoProject.MaxDescriptionLength
+            ? normalized[..VideoProject.MaxDescriptionLength]
+            : normalized;
     }
 
     private static string TruncateStatus(string value)

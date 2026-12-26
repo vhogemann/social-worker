@@ -229,7 +229,11 @@ public sealed class VideoPackageBuilder : IVideoPackageBuilder
                 a.Title,
                 VideoStoragePathHelper.ResolveSafePath(_options.VideosRootPath, a.FilePath),
                 a.Width,
-                a.Height))
+                a.Height,
+                a.MimeType,
+                !string.IsNullOrWhiteSpace(a.PosterFilePath)
+                    ? VideoStoragePathHelper.ResolveSafePath(_options.VideosRootPath, a.PosterFilePath)
+                    : null))
             .ToList();
 
         var effectiveOutputPath = version is not null ? version.OutputVideoPath : project.OutputVideoPath;
@@ -274,7 +278,8 @@ public sealed class VideoPackageBuilder : IVideoPackageBuilder
             version?.Title ?? "Main Edit",
             effectiveAspect,
             version?.Kind ?? VideoVersionKind.Main,
-            version?.IsPrimary ?? true);
+            version?.IsPrimary ?? true,
+            version?.Description ?? project.Description);
     }
 
     private static VideoEdl? TryDeserializeEdl(string? json)

@@ -7,6 +7,7 @@ using Microsoft.Extensions.Options;
 using SocialWorker.VisualClients.Charts.Datasources.Services;
 using SocialWorker.VisualClients.ImageEngine;
 using SocialWorker.VisualClients.LinkPreviews.Services;
+using SocialWorker.VisualClients.MotionEngine;
 using SocialWorker.VisualClients.OpenRouter;
 
 namespace SocialWorker.VisualClients.Extensions;
@@ -68,6 +69,20 @@ public static class VisualClientsServiceCollectionExtensions
         });
 
         services.AddScoped<ILinkPreviewMetadataFetcher, LinkPreviewMetadataFetcher>();
+        return services;
+    }
+
+    public static IServiceCollection AddMotionEngineClient(this IServiceCollection services, IConfiguration configuration)
+    {
+        services.Configure<MotionEngineOptions>(configuration.GetSection(MotionEngineOptions.SectionName));
+
+        services.AddHttpClient<IMotionEngineClient, MotionEngineClient>((sp, client) =>
+        {
+            var options = sp.GetRequiredService<IOptions<MotionEngineOptions>>().Value;
+            client.BaseAddress = new Uri(options.BaseUrl);
+            client.Timeout = TimeSpan.FromSeconds(Math.Max(30, options.TimeoutSeconds));
+        });
+
         return services;
     }
 }

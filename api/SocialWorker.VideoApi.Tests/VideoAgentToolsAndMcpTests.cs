@@ -323,6 +323,17 @@ public class VideoAgentToolsAndMcpTests
             queue,
             options,
             NullLogger<VideoVersionService>.Instance);
+        var projectService = new VideoProjectService(
+            testDb.Db,
+            edlValidator,
+            edlBuilder,
+            packageBuilder,
+            signedUrls,
+            queue,
+            options,
+            NullLogger<VideoProjectService>.Instance,
+            captionBuilder: null,
+            versionService: versionService);
 
         var userId = Guid.NewGuid();
         var project = VideoProject.Create(userId, "Version Tools Demo", aspectRatio: VideoAspectRatio.Landscape16x9);
@@ -350,6 +361,7 @@ public class VideoAgentToolsAndMcpTests
             new ListVideoVersionsTool(versionService),
             new CreateVideoVersionTool(versionService),
             new UpdateVideoVersionTool(versionService),
+            new UpdateVideoMetadataTool(testDb.Db, projectService, versionService),
             new DeleteVideoVersionTool(versionService),
             new GenerateVideoChartTool(fakeAssetService)
         };
@@ -392,10 +404,39 @@ public class VideoAgentToolsAndMcpTests
             projectId = project.Id,
             versionId = shortId,
             title = "Vertical Teaser v2",
+            description = "Punchy short description",
             tags = new[] { "shorts", "teaser" }
         });
         Assert.False(updateCall.IsError);
         Assert.Contains("Vertical Teaser v2", updateCall.Content[0].Text);
+        Assert.Contains("Punchy short description", updateCall.Content[0].Text);
+
+        var updateMetadataShortCall = await CallMcpToolAsync(mcpServer, userId, "update_video_metadata", new
+        {
+            projectId = project.Id,
+            versionId = shortId,
+            title = "Vertical Teaser v3",
+            description = "Updated short metadata description"
+        });
+        Assert.False(updateMetadataShortCall.IsError);
+        Assert.Contains("Vertical Teaser v3", updateMetadataShortCall.Content[0].Text);
+        Assert.Contains("Updated short metadata description", updateMetadataShortCall.Content[0].Text);
+
+        var updateMetadataMainCall = await CallMcpToolAsync(mcpServer, userId, "update_video_metadata", new
+        {
+            projectId = project.Id,
+            title = "Updated Main Project Title",
+            description = "Updated main episode description"
+        });
+        Assert.False(updateMetadataMainCall.IsError);
+        Assert.Contains("Updated Main Project Title", updateMetadataMainCall.Content[0].Text);
+        Assert.Contains("Updated main episode description", updateMetadataMainCall.Content[0].Text);
+
+        var mainStateCall = await CallMcpToolAsync(mcpServer, userId, "get_video_state", new { projectId = project.Id });
+        Assert.False(mainStateCall.IsError);
+        var mainStateDoc = JsonDocument.Parse(mainStateCall.Content[0].Text!);
+        Assert.Equal("Updated Main Project Title", mainStateDoc.RootElement.GetProperty("title").GetString());
+        Assert.Equal("Updated main episode description", mainStateDoc.RootElement.GetProperty("description").GetString());
 
         var chartCall = await CallMcpToolAsync(mcpServer, userId, "generate_video_chart", new
         {

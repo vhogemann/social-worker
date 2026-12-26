@@ -177,6 +177,22 @@ export const VideoProjectsPage: React.FC = () => {
                     {project.title}
                   </Typography>
 
+                  {project.description && (
+                    <Typography
+                      variant="caption"
+                      color="text.secondary"
+                      sx={{
+                        display: "-webkit-box",
+                        WebkitLineClamp: 2,
+                        WebkitBoxOrient: "vertical",
+                        overflow: "hidden",
+                        mb: 0.75,
+                      }}
+                    >
+                      {project.description}
+                    </Typography>
+                  )}
+
                   <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1 }}>
                     Target: {formatTimecode(project.targetDurationSeconds)}
                     {project.outputDurationSeconds

@@ -154,7 +154,7 @@ public class VideoStudioWorkflowSourceHandler : IWorkflowSourceHandler
 
         var sourceEntity = Source.CreateUrl(referenceUri, draftTitle);
         sourceEntity.Content = BuildSourceContent(package);
-        sourceEntity.Summary = $"Edited Video Studio episode ({package.OutputDurationSeconds?.ToString("F0") ?? "0"}s).";
+        sourceEntity.Summary = BuildSourceSummary(package);
         sourceEntity.ProcessingStatus = SourceProcessingStatus.Complete;
 
         _db.Sources.Add(sourceEntity);
@@ -210,20 +210,32 @@ public class VideoStudioWorkflowSourceHandler : IWorkflowSourceHandler
         VideoStudioPackageAssetDto asset,
         CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(asset.FilePath) || !File.Exists(asset.FilePath))
+        var isImage = string.IsNullOrWhiteSpace(asset.MimeType)
+            || asset.MimeType.StartsWith("image/", StringComparison.OrdinalIgnoreCase);
+        var uploadPath = isImage ? asset.FilePath : asset.PosterFilePath;
+        var uploadMime = isImage ? (string.IsNullOrWhiteSpace(asset.MimeType) ? "image/png" : asset.MimeType) : "image/png";
+        var uploadExt = uploadMime.ToLowerInvariant() switch
+        {
+            "image/jpeg" => ".jpg",
+            "image/webp" => ".webp",
+            "image/gif" => ".gif",
+            _ => ".png"
+        };
+
+        if (string.IsNullOrWhiteSpace(uploadPath) || !File.Exists(uploadPath))
         {
             return;
         }
 
         try
         {
-            await using var fs = File.OpenRead(asset.FilePath);
+            await using var fs = File.OpenRead(uploadPath);
             await _mediaService!.UploadMediaAsync(
                 new UploadMediaCommand(
                     userId,
                     draftId,
-                    $"{asset.AssetId:D}.png",
-                    "image/png",
+                    $"{asset.AssetId:D}{uploadExt}",
+                    uploadMime,
                     fs,
                     asset.Title),
                 ct);
@@ -321,6 +333,13 @@ public class VideoStudioWorkflowSourceHandler : IWorkflowSourceHandler
             sb.AppendLine($"Rendered Video Path: {package.OutputVideoPath}");
         }
 
+        if (!string.IsNullOrWhiteSpace(package.Description))
+        {
+            sb.AppendLine();
+            sb.AppendLine("## Description");
+            sb.AppendLine(package.Description.Trim());
+        }
+
         if (package.VisualAssets.Count > 0)
         {
             sb.AppendLine();
@@ -350,5 +369,26 @@ public class VideoStudioWorkflowSourceHandler : IWorkflowSourceHandler
         }
 
         return sb.ToString();
+    }
+
+    private static string BuildSourceSummary(VideoStudioPackageDto package)
+    {
+        var baseSummary = $"Edited Video Studio episode ({package.OutputDurationSeconds?.ToString("F0") ?? "0"}s).";
+        if (string.IsNullOrWhiteSpace(package.Description))
+        {
+            return baseSummary;
+        }
+
+        var firstLine = package.Description
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .FirstOrDefault();
+
+        if (string.IsNullOrWhiteSpace(firstLine))
+        {
+            return baseSummary;
+        }
+
+        var preview = firstLine.Length > 260 ? firstLine[..260].TrimEnd() + "..." : firstLine;
+        return $"{baseSummary} {preview}";
     }
 }

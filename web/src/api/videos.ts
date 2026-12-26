@@ -29,10 +29,11 @@ export type VideoVisualAssetKind =
   | "UploadedImage"
   | "TemplateCard"
   | "CodeBlock"
-  | "LinkCard";
+  | "LinkCard"
+  | "MotionGraphic";
 export type LinkCardLayout = "large" | "compact";
 export type LinkCardTheme = "dark" | "light";
-export type OverlayLayout = "fullscreen" | "pip_top_right" | "pip_bottom_right" | "split_top" | "lower_third";
+export type OverlayLayout = "fullscreen" | "fullscreen_transparent" | "pip_top_right" | "pip_bottom_right" | "split_top" | "lower_third";
 export type OverlayTransition = "none" | "fade";
 export type TextOverlayPreset = "title" | "callout" | "lower_third" | "badge";
 export type TextOverlayPosition = "top" | "center" | "bottom" | "top_left" | "top_right" | "bottom_left" | "bottom_right";
@@ -177,6 +178,7 @@ export interface VideoProjectSummaryDto {
   id: string;
   userId: string;
   title: string;
+  description?: string | null;
   goalPrompt?: string | null;
   aspectRatio: VideoAspectRatio;
   framingMode: VideoFramingMode;
@@ -211,6 +213,7 @@ export interface VideoVersionSummaryDto {
   isPrimary: boolean;
   versionIndex: number;
   title: string;
+  description?: string | null;
   kind: VideoVersionKind;
   goalPrompt?: string | null;
   aspectRatio: VideoAspectRatio;
@@ -251,6 +254,7 @@ export interface CreateVideoVersionRequest {
   includeTextOverlays?: boolean;
   enableWordHighlightCaptions?: boolean | null;
   initialAssistantNote?: string | null;
+  description?: string | null;
 }
 
 export interface UpdateVideoVersionRequest {
@@ -261,6 +265,7 @@ export interface UpdateVideoVersionRequest {
   framingMode?: VideoFramingMode | null;
   targetDurationSeconds?: number | null;
   tags?: string[] | null;
+  description?: string | null;
 }
 
 export interface BatchRenderRequest {
@@ -287,6 +292,9 @@ export interface VideoVisualAssetDto {
   width: number;
   height: number;
   createdAt: string;
+  mimeType?: string;
+  durationSeconds?: number | null;
+  posterSignedUrl?: string | null;
 }
 
 export interface VideoEdlRevisionDto {
@@ -420,6 +428,7 @@ export interface CreateVideoProjectRequest {
   targetDurationSeconds?: number;
   language?: string | null;
   tags?: string[] | null;
+  description?: string | null;
 }
 
 export interface UpdateVideoProjectRequest {
@@ -430,6 +439,20 @@ export interface UpdateVideoProjectRequest {
   targetDurationSeconds?: number | null;
   language?: string | null;
   tags?: string[] | null;
+  description?: string | null;
+}
+
+export interface RegenerateVideoMetadataRequest {
+  includeTitle?: boolean;
+  includeDescription?: boolean;
+  instructions?: string | null;
+}
+
+export interface RegenerateVideoMetadataResponse {
+  title: string;
+  description?: string | null;
+  versionId: string;
+  isPrimary: boolean;
 }
 
 export interface StreamVideoChatCallbacks {
@@ -527,6 +550,34 @@ export async function updateVideoProject(
     body: JSON.stringify(req),
   });
   if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to update video project"));
+  return res.json();
+}
+
+export async function regenerateVideoMetadata(
+  projectId: string,
+  req?: RegenerateVideoMetadataRequest
+): Promise<RegenerateVideoMetadataResponse> {
+  const res = await apiFetch(`/api/videos/projects/${encodeURIComponent(projectId)}/generate-metadata`, {
+    method: "POST",
+    body: JSON.stringify(req ?? {}),
+  });
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to generate video metadata"));
+  return res.json();
+}
+
+export async function regenerateVersionMetadata(
+  projectId: string,
+  versionId: string,
+  req?: RegenerateVideoMetadataRequest
+): Promise<RegenerateVideoMetadataResponse> {
+  const res = await apiFetch(
+    `/api/videos/projects/${encodeURIComponent(projectId)}/versions/${encodeURIComponent(versionId)}/generate-metadata`,
+    {
+      method: "POST",
+      body: JSON.stringify(req ?? {}),
+    }
+  );
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to generate version metadata"));
   return res.json();
 }
 
@@ -996,4 +1047,54 @@ export async function deleteVideoVisualAsset(
     { method: "DELETE" }
   );
   if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to delete visual asset"));
+}
+
+export interface MotionPresetFieldDto {
+  name: string;
+  label: string;
+  type: "text" | "textarea" | "number" | "string_array" | "bar_items";
+  required: boolean;
+  placeholder?: string;
+  description?: string;
+}
+
+export interface MotionPresetDto {
+  id: string;
+  name: string;
+  description: string;
+  defaultDurationSeconds: number;
+  recommendedLayout: OverlayLayout;
+  fields: MotionPresetFieldDto[];
+}
+
+export interface RenderVideoMotionGraphicRequest {
+  presetId: string;
+  props: Record<string, unknown>;
+  title?: string | null;
+  durationSeconds?: number | null;
+  theme?: "dark" | "light";
+  accentColor?: string | null;
+  aspectRatio?: "16:9" | "9:16" | null;
+  versionId?: string | null;
+}
+
+export async function listMotionPresets(): Promise<MotionPresetDto[]> {
+  const res = await apiFetch("/api/videos/motion-presets");
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to list motion presets"));
+  return res.json();
+}
+
+export async function createVideoMotionGraphicAsset(
+  projectId: string,
+  request: RenderVideoMotionGraphicRequest
+): Promise<VideoVisualAssetDto> {
+  const res = await apiFetch(
+    `/api/videos/projects/${encodeURIComponent(projectId)}/assets/motion-graphic`,
+    {
+      method: "POST",
+      body: JSON.stringify(request),
+    }
+  );
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to create motion graphic overlay"));
+  return res.json();
 }

@@ -139,6 +139,7 @@ export const EdlPreviewPlayer: React.FC<EdlPreviewPlayerProps> = ({
 
   const togglePlayRef = useRef<() => void>(() => {});
   const seekRelativeRef = useRef<(deltaSeconds: number) => void>(() => {});
+  const overlayVideoRefs = useRef<Map<string, HTMLVideoElement>>(new Map());
 
   useEffect(() => {
     if (!signedOutputUrl && mode === "output") {
@@ -204,10 +205,10 @@ export const EdlPreviewPlayer: React.FC<EdlPreviewPlayerProps> = ({
     });
   };
 
-  const assetUrlById = useMemo(() => {
-    const map = new Map<string, string>();
+  const assetById = useMemo(() => {
+    const map = new Map<string, VideoVisualAssetDto>();
     for (const a of visualAssets) {
-      map.set(a.id, a.signedUrl);
+      map.set(a.id, a);
     }
     return map;
   }, [visualAssets]);
@@ -216,6 +217,27 @@ export const EdlPreviewPlayer: React.FC<EdlPreviewPlayerProps> = ({
     if (mode !== "edl") return [];
     return getActiveOverlays(edl, timelineTime);
   }, [mode, edl, timelineTime]);
+
+  useEffect(() => {
+    if (mode !== "edl") return;
+    for (const { overlay } of activeOverlays) {
+      const el = overlayVideoRefs.current.get(overlay.id);
+      if (!el) continue;
+      el.playbackRate = playbackRate;
+      const desiredTime = Math.max(0, timelineTime - overlay.timelineStart);
+      if (Math.abs(el.currentTime - desiredTime) > (playing ? 0.25 : 0.05)) {
+        try {
+          el.currentTime = desiredTime;
+        } catch {
+        }
+      }
+      if (playing && el.paused) {
+        void el.play().catch(() => undefined);
+      } else if (!playing && !el.paused) {
+        el.pause();
+      }
+    }
+  }, [mode, activeOverlays, timelineTime, playing, playbackRate]);
 
   const activeTextOverlays = useMemo(() => {
     if (mode !== "edl") return [];
@@ -615,9 +637,52 @@ export const EdlPreviewPlayer: React.FC<EdlPreviewPlayerProps> = ({
           )}
 
           {activeOverlays.map(({ overlay, opacity }) => {
-            const url = overlay.mediaAssetId ? assetUrlById.get(overlay.mediaAssetId) : undefined;
-            if (!url) return null;
+            const asset = overlay.mediaAssetId ? assetById.get(overlay.mediaAssetId) : undefined;
+            if (!asset) return null;
+            const url = asset.signedUrl;
+            const isVideoAsset =
+              asset.kind === "MotionGraphic" || Boolean(asset.mimeType?.startsWith("video/"));
             const spec = getOverlayRenderSpec(overlay.layout, aspectRatio);
+            if (isVideoAsset) {
+              const videoElement = (
+                <video
+                  ref={(el) => {
+                    if (el) {
+                      overlayVideoRefs.current.set(overlay.id, el);
+                    } else {
+                      overlayVideoRefs.current.delete(overlay.id);
+                    }
+                  }}
+                  data-testid={`preview-overlay-video-${overlay.id}`}
+                  src={url}
+                  muted
+                  playsInline
+                  preload="auto"
+                  style={
+                    spec.kind === "backdrop"
+                      ? spec.imageStyle
+                      : { ...spec.imageStyle, opacity }
+                  }
+                />
+              );
+
+              if (spec.kind === "backdrop") {
+                return (
+                  <div
+                    key={overlay.id}
+                    style={{
+                      ...spec.containerStyle,
+                      opacity,
+                    }}
+                  >
+                    {videoElement}
+                  </div>
+                );
+              }
+
+              return <React.Fragment key={overlay.id}>{videoElement}</React.Fragment>;
+            }
+
             if (spec.kind === "backdrop") {
               return (
                 <div

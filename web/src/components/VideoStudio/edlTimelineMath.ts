@@ -454,15 +454,19 @@ export function reorderSegmentInEdl(
 
 export function addOverlayToEdl(
   edl: VideoEdl,
-  asset: Pick<VideoVisualAssetDto, "id" | "kind" | "title" | "width" | "height">,
+  asset: Pick<VideoVisualAssetDto, "id" | "kind" | "title" | "width" | "height" | "durationSeconds">,
   startSeconds: number,
   layout?: OverlayLayout
 ): { edl: VideoEdl; added: VideoEdlOverlay } {
   const roundTenths = (v: number) => Math.round(v * 10) / 10;
   const maxDur = getEditedDuration(edl);
   const effectiveMax = maxDur > 0 ? maxDur : 5.0;
+  const defaultSpan =
+    typeof asset.durationSeconds === "number" && asset.durationSeconds > 0
+      ? asset.durationSeconds
+      : 5.0;
   const start = roundTenths(Math.max(0, Math.min(startSeconds, Math.max(0, effectiveMax - 0.5))));
-  const end = roundTenths(Math.min(effectiveMax, Math.max(start + 0.5, start + 5.0)));
+  const end = roundTenths(Math.min(effectiveMax, Math.max(start + 0.5, start + defaultSpan)));
 
   let maxNum = 0;
   for (const overlay of edl.overlays) {
@@ -477,7 +481,11 @@ export function addOverlayToEdl(
 
   const resolvedLayout: OverlayLayout =
     layout ??
-    (asset.kind === "LinkCard" && asset.width > asset.height * 2 ? "lower_third" : "split_top");
+    (asset.kind === "MotionGraphic"
+      ? "fullscreen_transparent"
+      : asset.kind === "LinkCard" && asset.width > asset.height * 2
+        ? "lower_third"
+        : "split_top");
 
   const added: VideoEdlOverlay = {
     id,

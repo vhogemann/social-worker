@@ -23,7 +23,8 @@ public sealed record CreateVideoVersionArgs(
     bool IncludeOverlays = true,
     bool IncludeTextOverlays = true,
     bool? EnableWordHighlightCaptions = null,
-    string? InitialAssistantNote = null);
+    string? InitialAssistantNote = null,
+    string? Description = null);
 
 public sealed class CreateVideoVersionTool : AgentToolBase<CreateVideoVersionArgs, object>
 {
@@ -64,7 +65,8 @@ public sealed class CreateVideoVersionTool : AgentToolBase<CreateVideoVersionArg
         "includeOverlays": { "type": "boolean", "default": true },
         "includeTextOverlays": { "type": "boolean", "default": true },
         "enableWordHighlightCaptions": { "type": "boolean", "description": "Defaults to true for 9:16 Shorts." },
-        "initialAssistantNote": { "type": "string", "description": "Optional concise intro note seeded into the new version's chat thread summarizing its hook and angle." }
+        "initialAssistantNote": { "type": "string", "description": "Optional concise intro note seeded into the new version's chat thread summarizing its hook and angle." },
+        "description": { "type": "string", "description": "Optional publish-ready description for this version." }
       }
     }
     """);
@@ -108,7 +110,8 @@ public sealed class CreateVideoVersionTool : AgentToolBase<CreateVideoVersionArg
                 IncludeOverlays: args.IncludeOverlays,
                 IncludeTextOverlays: args.IncludeTextOverlays,
                 EnableWordHighlightCaptions: args.EnableWordHighlightCaptions,
-                InitialAssistantNote: args.InitialAssistantNote),
+                InitialAssistantNote: args.InitialAssistantNote,
+                Description: args.Description),
             context.CancellationToken);
 
         if (!result.IsSuccess || result.Value is null)

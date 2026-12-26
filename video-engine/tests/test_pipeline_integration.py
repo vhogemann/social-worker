@@ -586,3 +586,99 @@ def test_multi_version_renders_from_same_source(tmp_path, monkeypatch):
     assert short_probe["width"] == 1080
     assert short_probe["height"] == 1920
     assert 1.6 <= short_probe["duration"] <= 2.4
+
+
+def test_render_with_transparent_vp9_webm_animated_overlay(tmp_path, monkeypatch):
+    monkeypatch.setenv("VIDEOS_DIR", str(tmp_path))
+    monkeypatch.setenv("FFMPEG_ENCODER", "cpu")
+
+    raw_rel = "projects/motion-proj/raw.mp4"
+    webm_rel = "projects/motion-proj/assets/overlay.webm"
+    out_rel = "projects/motion-proj/final.mp4"
+
+    raw_path = tmp_path / raw_rel
+    webm_path = tmp_path / webm_rel
+    raw_path.parent.mkdir(parents=True, exist_ok=True)
+    webm_path.parent.mkdir(parents=True, exist_ok=True)
+
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=duration=4.0:size=640x360:rate=30",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=4.0",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            str(raw_path),
+        ],
+        check=True,
+        capture_output=True,
+    )
+
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=0x00ff88@0.85:s=640x180:d=1.5:r=30,format=yuva420p",
+            "-c:v",
+            "libvpx-vp9",
+            "-pix_fmt",
+            "yuva420p",
+            "-auto-alt-ref",
+            "0",
+            "-an",
+            str(webm_path),
+        ],
+        check=True,
+        capture_output=True,
+    )
+
+    client = TestClient(app)
+    resp = client.post(
+        "/render",
+        json={
+            "sourceFilePath": raw_rel,
+            "outputFilePath": out_rel,
+            "encoderOverride": "cpu",
+            "edl": {
+                "aspectRatio": "16:9",
+                "framingMode": "crop",
+                "segments": [{"id": "seg_01", "sourceStart": 0.0, "sourceEnd": 3.5}],
+                "overlays": [
+                    {
+                        "id": "ov_motion_01",
+                        "filePath": webm_rel,
+                        "timelineStart": 1.0,
+                        "timelineEnd": 2.5,
+                        "layout": "fullscreen_transparent",
+                        "transition": "none",
+                        "kind": "MotionGraphic",
+                    }
+                ],
+            },
+        },
+    )
+    assert resp.status_code == 202, resp.text
+    job = _poll_until_done(client, resp.json()["jobId"])
+    assert job["status"] == "completed", job
+    assert 3.2 <= job["outputDurationSeconds"] <= 3.8
+
+    out_probe = client.post("/probe", json={"filePath": out_rel}).json()
+    assert out_probe["width"] == 1920
+    assert out_probe["height"] == 1080
+    assert out_probe["hasAudio"] is True

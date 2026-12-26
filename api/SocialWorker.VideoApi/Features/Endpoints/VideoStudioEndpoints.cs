@@ -5,6 +5,7 @@ using SocialWorker.VideoApi.Data;
 using SocialWorker.VideoApi.Data.Entities;
 using SocialWorker.VideoApi.Features.Agent;
 using SocialWorker.VideoApi.Features.Assets;
+using SocialWorker.VideoApi.Features.Metadata;
 using SocialWorker.VideoApi.Features.Projects;
 using SocialWorker.VideoApi.Features.Uploads;
 using SocialWorker.VideoApi.Infrastructure;
@@ -83,6 +84,22 @@ public static class VideoStudioEndpoints
             }
 
             var result = await service.UpdateMetadataAsync(userId, id, request, ct);
+            return ToHttpResult(result);
+        });
+
+        authed.MapPost("/projects/{id:guid}/generate-metadata", async (
+            HttpContext httpContext,
+            Guid id,
+            RegenerateVideoMetadataRequest? request,
+            IVideoProjectService service,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await service.RegenerateMetadataAsync(userId, id, null, request ?? new RegenerateVideoMetadataRequest(), ct);
             return ToHttpResult(result);
         });
 
@@ -236,6 +253,23 @@ public static class VideoStudioEndpoints
             }
 
             var result = await versionService.UpdateMetadataAsync(userId, id, versionId, request, ct);
+            return ToHttpResult(result);
+        });
+
+        authed.MapPost("/projects/{id:guid}/versions/{versionId:guid}/generate-metadata", async (
+            HttpContext httpContext,
+            Guid id,
+            Guid versionId,
+            RegenerateVideoMetadataRequest? request,
+            IVideoProjectService service,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await service.RegenerateMetadataAsync(userId, id, versionId, request ?? new RegenerateVideoMetadataRequest(), ct);
             return ToHttpResult(result);
         });
 
@@ -572,6 +606,34 @@ public static class VideoStudioEndpoints
             return Results.Ok(assetService.ListChartDatasources());
         });
 
+        authed.MapGet("/motion-presets", async (
+            IVideoVisualAssetService assetService,
+            CancellationToken ct) =>
+        {
+            return Results.Ok(await assetService.ListMotionPresetsAsync(ct));
+        });
+
+        authed.MapPost("/projects/{id:guid}/assets/motion-graphic", async (
+            HttpContext httpContext,
+            Guid id,
+            RenderVideoMotionGraphicRequest request,
+            IVideoVisualAssetService assetService,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await assetService.GenerateMotionGraphicAsync(userId, id, request, ct);
+            if (!result.IsSuccess)
+            {
+                return result.IsNotFound ? Results.NotFound(new { error = result.Error }) : Results.BadRequest(new { error = result.Error });
+            }
+
+            return Results.Ok(result.Asset);
+        });
+
         authed.MapGet("/projects/{id:guid}/chat", async (
             HttpContext httpContext,
             Guid id,
@@ -760,6 +822,20 @@ public static class VideoStudioEndpoints
             CancellationToken ct) =>
         {
             return await StreamProtectedMediaAsync(httpContext, id, "asset", assetId, expires, sig, urlService, db, service, ct);
+        }).AllowAnonymous();
+
+        app.MapGet("/api/videos/{id:guid}/assets/{assetId:guid}/poster", async (
+            HttpContext httpContext,
+            Guid id,
+            Guid assetId,
+            long? expires,
+            string? sig,
+            ISignedMediaUrlService urlService,
+            VideoStudioDbContext db,
+            IVideoProjectService service,
+            CancellationToken ct) =>
+        {
+            return await StreamProtectedMediaAsync(httpContext, id, "asset-poster", assetId, expires, sig, urlService, db, service, ct);
         }).AllowAnonymous();
 
         app.MapGet("/api/videos/{id:guid}/subtitles.srt", async (

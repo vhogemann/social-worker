@@ -177,6 +177,21 @@ export const VersionsPanel: React.FC<VersionsPanelProps> = ({
                         : ""}
                       {sourceTitle ? ` · Forked from ${sourceTitle}` : ""}
                     </Typography>
+                    {ver.description && (
+                      <Typography
+                        variant="caption"
+                        color="text.secondary"
+                        sx={{
+                          display: "-webkit-box",
+                          WebkitLineClamp: 2,
+                          WebkitBoxOrient: "vertical",
+                          overflow: "hidden",
+                          mt: 0.5,
+                        }}
+                      >
+                        {ver.description}
+                      </Typography>
+                    )}
                     {ver.errorMessage && (
                       <Typography variant="caption" color="error" sx={{ display: "block", mt: 0.25 }}>
                         {ver.errorMessage}

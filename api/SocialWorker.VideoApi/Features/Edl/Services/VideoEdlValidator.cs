@@ -24,6 +24,7 @@ public sealed class VideoEdlValidator : IVideoEdlValidator
     private static readonly HashSet<string> AllowedOverlayLayouts = new(StringComparer.Ordinal)
     {
         "fullscreen",
+        "fullscreen_transparent",
         "pip_top_right",
         "pip_bottom_right",
         "split_top",

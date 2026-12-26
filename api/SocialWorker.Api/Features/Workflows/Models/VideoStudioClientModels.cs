@@ -29,7 +29,9 @@ public sealed record VideoStudioPackageAssetDto(
     string Title,
     string FilePath,
     int Width,
-    int Height);
+    int Height,
+    string MimeType = "image/png",
+    string? PosterFilePath = null);
 
 public sealed record VideoStudioTranscriptSegmentDto(
     int Id,
@@ -55,7 +57,8 @@ public sealed record VideoStudioPackageDto(
     string? VersionTitle = null,
     string? AspectRatio = null,
     string? VersionKind = null,
-    bool IsPrimary = true);
+    bool IsPrimary = true,
+    string? Description = null);
 
 public sealed record VideoStudioSourceConfig(
     List<string>? RequiredTags = null,

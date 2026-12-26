@@ -22,7 +22,8 @@ public sealed record CreateVideoVersionRequest(
     bool IncludeOverlays = true,
     bool IncludeTextOverlays = true,
     bool? EnableWordHighlightCaptions = null,
-    string? InitialAssistantNote = null);
+    string? InitialAssistantNote = null,
+    string? Description = null);
 
 public sealed record UpdateVideoVersionRequest(
     string? Title = null,
@@ -31,7 +32,8 @@ public sealed record UpdateVideoVersionRequest(
     VideoAspectRatio? AspectRatio = null,
     VideoFramingMode? FramingMode = null,
     int? TargetDurationSeconds = null,
-    List<string>? Tags = null);
+    List<string>? Tags = null,
+    string? Description = null);
 
 public sealed record BatchRenderRequest(
     List<Guid>? VersionIds = null,
@@ -79,7 +81,8 @@ public sealed record VideoVersionSummaryDto(
     IReadOnlyList<string> Tags,
     DateTime CreatedAt,
     DateTime UpdatedAt,
-    DateTime? CompletedAt)
+    DateTime? CompletedAt,
+    string? Description = null)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -122,7 +125,8 @@ public sealed record VideoVersionSummaryDto(
             version.GetTags(),
             version.CreatedAt,
             version.UpdatedAt,
-            version.CompletedAt)
+            version.CompletedAt,
+            version.Description)
     {
     }
 

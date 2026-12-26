@@ -43,6 +43,7 @@ const primaryVersion: VideoVersionSummaryDto = {
   isPrimary: true,
   versionIndex: 1,
   title: "Main Edit",
+  description: "Full keynote walkthrough description",
   kind: "Main",
   goalPrompt: "Full walkthrough",
   aspectRatio: "Landscape16x9",
@@ -72,6 +73,7 @@ const shortVersion: VideoVersionSummaryDto = {
   isPrimary: false,
   versionIndex: 2,
   title: "Vertical Hook",
+  description: "Punchy vertical hook description",
   kind: "Short",
   goalPrompt: "30s vertical hook",
   aspectRatio: "Portrait9x16",
@@ -98,6 +100,7 @@ function makeProjectDetail(activeVer: VideoVersionSummaryDto, edl: VideoEdl): Vi
       id: "proj-1",
       userId: "user-1",
       title: "Q4 Keynote",
+      description: activeVer.description,
       goalPrompt: activeVer.goalPrompt,
       aspectRatio: activeVer.aspectRatio,
       framingMode: activeVer.framingMode,
@@ -305,6 +308,117 @@ describe("Multi-Version Video Studio Components", () => {
     fireEvent.click(screen.getByTestId("generate-shorts-ai-btn"));
     await waitFor(() => {
       expect(streamChatSpy).toHaveBeenCalled();
+    });
+  });
+
+  it("saves and regenerates metadata for Main Edit vs secondary Short version in VideoStudioPage", async () => {
+    const shortEdl: VideoEdl = { ...baseEdl, aspectRatio: "9:16", segments: [baseEdl.segments[0]] };
+    const detailWithTranscript = (ver: VideoVersionSummaryDto, edl: VideoEdl): VideoProjectDetailDto => ({
+      ...makeProjectDetail(ver, edl),
+      transcript: {
+        transcript: "Keynote highlights and benchmark recap.",
+        segments: [{ id: 0, start: 0, end: 12, text: "Keynote highlights and benchmark recap.", words: [] }],
+      },
+      sourceClips: [
+        {
+          id: "clip-1",
+          clipIndex: 1,
+          title: "Keynote Camera A",
+          status: "Ready",
+          durationSeconds: 120,
+          width: 1920,
+          height: 1080,
+          silenceIntervals: [],
+          waveformPeaks: [],
+          retakeClusters: [],
+          transcript: {
+            transcript: "Keynote highlights and benchmark recap.",
+            segments: [{ id: 0, start: 0, end: 12, text: "Keynote highlights and benchmark recap.", words: [] }],
+          },
+          createdAt: "2026-01-01T00:00:00Z",
+        },
+      ],
+    });
+
+    vi.spyOn(videosApi, "getVideoProject").mockImplementation(async (_id, versionId) => {
+      if (versionId === "ver-2") {
+        return detailWithTranscript(shortVersion, shortEdl);
+      }
+      return detailWithTranscript(primaryVersion, baseEdl);
+    });
+    vi.spyOn(videosApi, "getVideoChatHistory").mockResolvedValue({ messages: [], questionBatches: [] });
+    vi.spyOn(videosApi, "getVersionChatHistory").mockResolvedValue({ messages: [], questionBatches: [] });
+
+    const updateProjectSpy = vi.spyOn(videosApi, "updateVideoProject").mockResolvedValue(
+      detailWithTranscript(primaryVersion, baseEdl).project
+    );
+    const updateVersionSpy = vi.spyOn(videosApi, "updateVideoVersion").mockResolvedValue(shortVersion);
+    const regenProjectSpy = vi.spyOn(videosApi, "regenerateVideoMetadata").mockResolvedValue({
+      title: "Regenerated Main Title",
+      description: "Regenerated Main Description",
+      versionId: "proj-1",
+      isPrimary: true,
+    });
+    const regenVersionSpy = vi.spyOn(videosApi, "regenerateVersionMetadata").mockResolvedValue({
+      title: "Regenerated Short Title",
+      description: "Regenerated Short Description",
+      versionId: "ver-2",
+      isPrimary: false,
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/studio/proj-1"]}>
+        <Routes>
+          <Route path="/studio/:id" element={<VideoStudioPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByTestId("video-metadata-panel")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("metadata-regenerate-btn"));
+    await waitFor(() => {
+      expect(regenProjectSpy).toHaveBeenCalledWith("proj-1", {
+        includeTitle: true,
+        includeDescription: true,
+        instructions: null,
+      });
+    });
+
+    fireEvent.click(screen.getByTestId("metadata-edit-toggle-btn"));
+    fireEvent.change(screen.getByTestId("metadata-title-input"), { target: { value: "Edited Main" } });
+    fireEvent.click(screen.getByTestId("metadata-save-btn"));
+    await waitFor(() => {
+      expect(updateProjectSpy).toHaveBeenCalledWith("proj-1", {
+        title: "Edited Main",
+        description: "Full keynote walkthrough description",
+      });
+    });
+
+    fireEvent.click(screen.getByTestId("version-chip-ver-2"));
+    await waitFor(() => {
+      expect(screen.getByTestId("metadata-description-preview")).toHaveTextContent("Punchy vertical hook description");
+    });
+
+    fireEvent.click(screen.getByTestId("metadata-regenerate-btn"));
+    await waitFor(() => {
+      expect(regenVersionSpy).toHaveBeenCalledWith("proj-1", "ver-2", {
+        includeTitle: true,
+        includeDescription: true,
+        instructions: null,
+      });
+    });
+
+    fireEvent.click(screen.getByTestId("metadata-edit-toggle-btn"));
+    fireEvent.change(screen.getByTestId("metadata-description-input"), {
+      target: { value: "Custom short copy" },
+    });
+    fireEvent.click(screen.getByTestId("metadata-save-btn"));
+    await waitFor(() => {
+      expect(updateVersionSpy).toHaveBeenCalledWith("proj-1", "ver-2", {
+        title: "Vertical Hook",
+        description: "Custom short copy",
+      });
     });
   });
 });

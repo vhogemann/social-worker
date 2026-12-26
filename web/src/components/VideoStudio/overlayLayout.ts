@@ -87,6 +87,19 @@ export function getOverlayRenderSpec(
           display: "block",
         },
       };
+    case "fullscreen_transparent":
+      return {
+        kind: "anchored",
+        imageStyle: {
+          position: "absolute",
+          inset: 0,
+          width: "100%",
+          height: "100%",
+          objectFit: "contain",
+          display: "block",
+          pointerEvents: "none",
+        },
+      };
     case "fullscreen":
     default:
       return {

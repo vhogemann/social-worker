@@ -134,6 +134,9 @@ internal static class VideoToolSchemaHelper
             filePath = result.FilePath,
             width = result.Asset.Width,
             height = result.Asset.Height,
+            mimeType = result.Asset.MimeType,
+            durationSeconds = result.Asset.DurationSeconds,
+            posterSignedUrl = result.Asset.PosterSignedUrl,
             renderedSizes = new
             {
                 fullscreen = displayHint.Fullscreen,

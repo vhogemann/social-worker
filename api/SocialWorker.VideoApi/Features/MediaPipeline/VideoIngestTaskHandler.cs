@@ -7,6 +7,7 @@ using SocialWorker.VideoApi.Data;
 using SocialWorker.VideoApi.Data.Entities;
 using SocialWorker.VideoApi.Features.Edl.Models;
 using SocialWorker.VideoApi.Features.Edl.Services;
+using SocialWorker.VideoApi.Features.Metadata;
 using SocialWorker.VideoApi.Infrastructure;
 
 namespace SocialWorker.VideoApi.Features.MediaPipeline;
@@ -22,6 +23,7 @@ public sealed class VideoIngestTaskHandler : BackgroundTaskHandlerBase<VideoInge
     private readonly ITranscriberClient _transcriber;
     private readonly IVideoBaselineEdlBuilder _edlBuilder;
     private readonly IVideoEdlValidator _edlValidator;
+    private readonly IVideoMetadataGenerator? _metadataGenerator;
     private readonly VideoStudioOptions _options;
     private readonly ILogger<VideoIngestTaskHandler> _logger;
 
@@ -32,13 +34,15 @@ public sealed class VideoIngestTaskHandler : BackgroundTaskHandlerBase<VideoInge
         IVideoBaselineEdlBuilder edlBuilder,
         IVideoEdlValidator edlValidator,
         IOptions<VideoStudioOptions> options,
-        ILogger<VideoIngestTaskHandler> logger)
+        ILogger<VideoIngestTaskHandler> logger,
+        IVideoMetadataGenerator? metadataGenerator = null)
     {
         _db = db;
         _videoEngine = videoEngine;
         _transcriber = transcriber;
         _edlBuilder = edlBuilder;
         _edlValidator = edlValidator;
+        _metadataGenerator = metadataGenerator;
         _options = options.Value;
         _logger = logger;
     }
@@ -203,6 +207,44 @@ public sealed class VideoIngestTaskHandler : BackgroundTaskHandlerBase<VideoInge
                 var edlJson = JsonSerializer.Serialize(baselineEdl, JsonOptions);
                 var nextRev = primary.CurrentEdlRevision + 1;
 
+                if (_metadataGenerator is not null
+                    && transcriptDoc is not null
+                    && (!string.IsNullOrWhiteSpace(transcriptDoc.Transcript) || transcriptDoc.Segments.Count > 0)
+                    && (project.HasPlaceholderTitle() || string.IsNullOrWhiteSpace(project.Description)))
+                {
+                    project.MarkIngesting("Generating video title and description...");
+                    await _db.SaveChangesAsync(ct);
+
+                    var (timelineSegments, timelineText, timelineDuration) = BuildTimelineTranscriptForEdl(
+                        baselineEdl,
+                        transcriptDoc,
+                        validation.IsValid ? validation.EstimatedDurationSeconds : analyzeResult.Probe.Duration);
+
+                    try
+                    {
+                        var generated = await _metadataGenerator.GenerateAsync(
+                            new VideoMetadataGenerationContext(
+                                project,
+                                primary,
+                                timelineText,
+                                timelineSegments,
+                                timelineDuration),
+                            ct);
+
+                        if (generated is not null)
+                        {
+                            var applyTitle = project.HasPlaceholderTitle() ? generated.Title : null;
+                            var applyDescription = string.IsNullOrWhiteSpace(project.Description) ? generated.Description : null;
+                            project.ApplyGeneratedMetadata(applyTitle, applyDescription, overwriteTitle: false);
+                            primary.ApplyGeneratedMetadata(null, project.Description, overwriteTitle: false);
+                        }
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        _logger.LogError(ex, "Failed generating title and description during ingest for video project {ProjectId}.", project.Id);
+                    }
+                }
+
                 var revision = VideoEdlRevision.Create(
                     project.Id,
                     nextRev,
@@ -288,5 +330,54 @@ public sealed class VideoIngestTaskHandler : BackgroundTaskHandlerBase<VideoInge
             await _db.SaveChangesAsync(ct);
             return TaskResult.Fatal(ex.Message);
         }
+    }
+
+    private static (IReadOnlyList<TranscriptSegmentDto> Segments, string Text, double Duration) BuildTimelineTranscriptForEdl(
+        VideoEdl edl,
+        TranscriptDocumentDto transcript,
+        double fallbackDuration)
+    {
+        if (edl.Segments.Count == 0 || transcript.Segments.Count == 0)
+        {
+            return (transcript.Segments, transcript.Transcript ?? string.Empty, fallbackDuration);
+        }
+
+        var orderedSegments = new List<TranscriptSegmentDto>();
+        var orderedTexts = new List<string>();
+        double timelineCursor = 0;
+
+        foreach (var seg in edl.Segments)
+        {
+            var segDur = Math.Max(0, seg.SourceEnd - seg.SourceStart);
+            foreach (var line in transcript.Segments)
+            {
+                if (line.End > seg.SourceStart + 0.05 && line.Start < seg.SourceEnd - 0.05)
+                {
+                    var text = line.Text.Trim();
+                    if (!string.IsNullOrEmpty(text))
+                    {
+                        orderedTexts.Add(text);
+                    }
+
+                    var offsetStart = Math.Max(0, line.Start - seg.SourceStart);
+                    var offsetEnd = Math.Min(segDur, line.End - seg.SourceStart);
+                    orderedSegments.Add(new TranscriptSegmentDto(
+                        orderedSegments.Count,
+                        Math.Round(timelineCursor + offsetStart, 3),
+                        Math.Round(timelineCursor + Math.Max(offsetStart, offsetEnd), 3),
+                        line.Text,
+                        line.Words));
+                }
+            }
+
+            timelineCursor += segDur;
+        }
+
+        if (orderedSegments.Count == 0)
+        {
+            return (transcript.Segments, transcript.Transcript ?? string.Empty, fallbackDuration);
+        }
+
+        return (orderedSegments, string.Join(" ", orderedTexts), Math.Round(timelineCursor, 3));
     }
 }

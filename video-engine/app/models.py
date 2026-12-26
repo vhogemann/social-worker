@@ -68,7 +68,7 @@ class EdlSegment(BaseModel):
     reason: Optional[str] = None
 
 
-OverlayLayout = Literal["fullscreen", "pip_top_right", "pip_bottom_right", "split_top", "lower_third"]
+OverlayLayout = Literal["fullscreen", "fullscreen_transparent", "pip_top_right", "pip_bottom_right", "split_top", "lower_third"]
 OverlayTransition = Literal["none", "fade"]
 TextOverlayPreset = Literal["title", "callout", "lower_third", "badge"]
 TextOverlayPosition = Literal["top", "center", "bottom", "top_left", "top_right", "bottom_left", "bottom_right"]

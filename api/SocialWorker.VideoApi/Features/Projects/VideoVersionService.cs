@@ -274,7 +274,8 @@ public sealed class VideoVersionService : IVideoVersionService
                 request.Tags,
                 sourceVersion.Id,
                 sourceVersion.CurrentEdlRevision > 0 ? sourceVersion.CurrentEdlRevision : null,
-                isPrimary: false);
+                isPrimary: false,
+                description: request.Description);
         }
         catch (ArgumentException ex)
         {
@@ -353,7 +354,8 @@ public sealed class VideoVersionService : IVideoVersionService
                 request.TargetDurationSeconds,
                 request.Tags,
                 project.SourceWidth,
-                project.SourceHeight);
+                project.SourceHeight,
+                request.Description);
 
             if (version.IsPrimary)
             {

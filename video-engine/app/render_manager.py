@@ -14,6 +14,10 @@ from .paths import relative_to_videos, resolve_video_path
 from .probe_service import probe_video
 
 
+def _is_video_overlay(path: Path) -> bool:
+    return path.suffix.lower() in {".webm", ".mov", ".mp4"}
+
+
 class RenderManager:
     def __init__(self) -> None:
         max_workers = max(1, int(os.getenv("MAX_CONCURRENT_RENDERS", "1")))
@@ -125,7 +129,12 @@ class RenderManager:
         for src_path in source_paths:
             cmd.extend(["-i", str(src_path)])
         for ov_path in overlay_paths:
-            cmd.extend(["-loop", "1", "-i", str(ov_path)])
+            if ov_path.suffix.lower() == ".webm":
+                cmd.extend(["-c:v", "libvpx-vp9", "-i", str(ov_path)])
+            elif _is_video_overlay(ov_path):
+                cmd.extend(["-i", str(ov_path)])
+            else:
+                cmd.extend(["-loop", "1", "-i", str(ov_path)])
 
         cmd.extend(["-filter_complex_script", str(script_path), "-map", "[v_out]"])
         if has_audio:

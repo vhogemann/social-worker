@@ -124,6 +124,7 @@ public sealed class GetVideoStateTool : AgentToolBase<GetVideoStateArgs, object>
             {
                 versionId = v.Id,
                 title = v.Title,
+                description = v.Description,
                 kind = v.Kind.ToString(),
                 isPrimary = v.IsPrimary,
                 aspectRatio = v.AspectRatio.ToString(),
@@ -141,6 +142,7 @@ public sealed class GetVideoStateTool : AgentToolBase<GetVideoStateArgs, object>
         {
             projectId = project.Id,
             title = project.Title,
+            description = activeVersion.Description ?? project.Description,
             goalPrompt = activeVersion.GoalPrompt ?? project.GoalPrompt,
             status = project.Status.ToString(),
             activeVersionId = activeVersion.Id,

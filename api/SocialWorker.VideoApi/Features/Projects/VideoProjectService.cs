@@ -8,6 +8,7 @@ using SocialWorker.VideoApi.Data.Entities;
 using SocialWorker.VideoApi.Features.Edl.Models;
 using SocialWorker.VideoApi.Features.Edl.Services;
 using SocialWorker.VideoApi.Features.MediaPipeline;
+using SocialWorker.VideoApi.Features.Metadata;
 using SocialWorker.VideoApi.Infrastructure;
 
 namespace SocialWorker.VideoApi.Features.Projects;
@@ -20,6 +21,8 @@ public interface IVideoProjectService
     Task<VideoOperationResult<VideoProjectDetailDto>> GetDetailAsync(Guid userId, Guid projectId, Guid? versionId, CancellationToken ct = default)
         => GetDetailAsync(userId, projectId, ct);
     Task<VideoOperationResult<VideoProjectSummaryDto>> UpdateMetadataAsync(Guid userId, Guid projectId, UpdateVideoProjectRequest request, CancellationToken ct = default);
+    Task<VideoOperationResult<RegenerateVideoMetadataResponse>> RegenerateMetadataAsync(Guid userId, Guid projectId, Guid? versionId, RegenerateVideoMetadataRequest request, CancellationToken ct = default)
+        => Task.FromResult(VideoOperationResult<RegenerateVideoMetadataResponse>.Fail("Metadata regeneration is not supported."));
     Task<VideoOperationResult<bool>> DeleteAsync(Guid userId, Guid projectId, CancellationToken ct = default);
     Task<VideoOperationResult<VideoEdlRevisionDto>> UpdateEdlAsync(Guid userId, Guid projectId, UpdateEdlRequest request, CancellationToken ct = default);
     Task<VideoOperationResult<VideoEdlRevisionDto>> RestoreRevisionAsync(Guid userId, Guid projectId, int revisionNumber, CancellationToken ct = default);
@@ -48,6 +51,7 @@ public sealed class VideoProjectService : IVideoProjectService
     private readonly IVideoVersionService _versionService;
     private readonly ISignedMediaUrlService _signedUrlService;
     private readonly IBackgroundTaskQueue _taskQueue;
+    private readonly IVideoMetadataGenerator? _metadataGenerator;
     private readonly VideoStudioOptions _options;
     private readonly ILogger<VideoProjectService> _logger;
 
@@ -61,7 +65,8 @@ public sealed class VideoProjectService : IVideoProjectService
         IOptions<VideoStudioOptions> options,
         ILogger<VideoProjectService> logger,
         IVideoCaptionBuilder? captionBuilder = null,
-        IVideoVersionService? versionService = null)
+        IVideoVersionService? versionService = null,
+        IVideoMetadataGenerator? metadataGenerator = null)
     {
         _db = db;
         _edlValidator = edlValidator;
@@ -70,6 +75,7 @@ public sealed class VideoProjectService : IVideoProjectService
         _captionBuilder = captionBuilder ?? new VideoCaptionBuilder();
         _signedUrlService = signedUrlService;
         _taskQueue = taskQueue;
+        _metadataGenerator = metadataGenerator;
         _options = options.Value;
         _logger = logger;
         _versionService = versionService ?? new VideoVersionService(
@@ -122,7 +128,8 @@ public sealed class VideoProjectService : IVideoProjectService
                 request.FramingMode,
                 request.TargetDurationSeconds,
                 request.Language,
-                request.Tags);
+                request.Tags,
+                request.Description);
 
             var primaryVersion = VideoProjectVersion.CreatePrimaryFromProject(project);
             _db.VideoProjects.Add(project);
@@ -285,7 +292,8 @@ public sealed class VideoProjectService : IVideoProjectService
                 request.FramingMode,
                 request.TargetDurationSeconds,
                 request.Language,
-                request.Tags);
+                request.Tags,
+                request.Description);
 
             var primary = await _versionService.EnsurePrimaryVersionAsync(project, ct);
             primary.UpdateMetadata(
@@ -297,7 +305,8 @@ public sealed class VideoProjectService : IVideoProjectService
                 request.TargetDurationSeconds,
                 request.Tags,
                 project.SourceWidth,
-                project.SourceHeight);
+                project.SourceHeight,
+                request.Description);
 
             await _db.SaveChangesAsync(ct);
             return VideoOperationResult<VideoProjectSummaryDto>.Ok(new VideoProjectSummaryDto(project));
@@ -306,6 +315,99 @@ public sealed class VideoProjectService : IVideoProjectService
         {
             return VideoOperationResult<VideoProjectSummaryDto>.Fail(ex.Message);
         }
+    }
+
+    public async Task<VideoOperationResult<RegenerateVideoMetadataResponse>> RegenerateMetadataAsync(
+        Guid userId,
+        Guid projectId,
+        Guid? versionId,
+        RegenerateVideoMetadataRequest request,
+        CancellationToken ct = default)
+    {
+        if (!request.IncludeTitle && !request.IncludeDescription)
+        {
+            return VideoOperationResult<RegenerateVideoMetadataResponse>.Fail("Select at least one of title or description to generate.");
+        }
+
+        if (_metadataGenerator is null)
+        {
+            return VideoOperationResult<RegenerateVideoMetadataResponse>.Fail("Metadata generator is not configured.");
+        }
+
+        var project = await _db.VideoProjects
+            .Include(p => p.SourceClips)
+            .Include(p => p.VisualAssets)
+            .Include(p => p.Versions)
+            .FirstOrDefaultAsync(p => p.Id == projectId && p.UserId == userId, ct);
+
+        if (project is null)
+        {
+            return VideoOperationResult<RegenerateVideoMetadataResponse>.NotFound("Video project not found.");
+        }
+
+        var primary = await _versionService.EnsurePrimaryVersionAsync(project, ct);
+        var targetVersion = versionId.HasValue
+            ? project.Versions.FirstOrDefault(v => v.Id == versionId.Value)
+            : primary;
+
+        if (targetVersion is null)
+        {
+            return VideoOperationResult<RegenerateVideoMetadataResponse>.NotFound("Video version not found.");
+        }
+
+        var package = await _packageBuilder.BuildPackageAsync(project, targetVersion, ct);
+        if (string.IsNullOrWhiteSpace(package.TranscriptText) && package.TranscriptSegments.Count == 0)
+        {
+            return VideoOperationResult<RegenerateVideoMetadataResponse>.Fail(
+                "Transcript is not available yet. Complete ingestion before generating title and description.");
+        }
+
+        var durationSeconds = package.OutputDurationSeconds
+            ?? package.TranscriptSegments.LastOrDefault()?.End
+            ?? project.SourceDurationSeconds;
+
+        var generated = await _metadataGenerator.GenerateAsync(
+            new VideoMetadataGenerationContext(
+                project,
+                targetVersion,
+                package.TranscriptText,
+                package.TranscriptSegments,
+                durationSeconds,
+                request.Instructions),
+            ct);
+
+        if (generated is null
+            || (request.IncludeTitle && string.IsNullOrWhiteSpace(generated.Title) && request.IncludeDescription && string.IsNullOrWhiteSpace(generated.Description))
+            || (request.IncludeTitle && !request.IncludeDescription && string.IsNullOrWhiteSpace(generated.Title))
+            || (!request.IncludeTitle && request.IncludeDescription && string.IsNullOrWhiteSpace(generated.Description)))
+        {
+            return VideoOperationResult<RegenerateVideoMetadataResponse>.Fail(
+                "Failed to generate video title and description from the configured LLM.");
+        }
+
+        var generatedTitle = request.IncludeTitle ? generated.Title : null;
+        var generatedDescription = request.IncludeDescription ? generated.Description : null;
+
+        if (targetVersion.IsPrimary)
+        {
+            project.ApplyGeneratedMetadata(generatedTitle, generatedDescription, overwriteTitle: request.IncludeTitle);
+            targetVersion.ApplyGeneratedMetadata(null, generatedDescription, overwriteTitle: false);
+        }
+        else
+        {
+            targetVersion.ApplyGeneratedMetadata(generatedTitle, generatedDescription, overwriteTitle: request.IncludeTitle);
+        }
+
+        await _db.SaveChangesAsync(ct);
+
+        var effectiveTitle = targetVersion.IsPrimary ? project.Title : targetVersion.Title;
+        var effectiveDescription = targetVersion.IsPrimary ? project.Description : targetVersion.Description;
+
+        return VideoOperationResult<RegenerateVideoMetadataResponse>.Ok(new RegenerateVideoMetadataResponse(
+            effectiveTitle,
+            effectiveDescription,
+            targetVersion.Id,
+            targetVersion.IsPrimary));
     }
 
     public async Task<VideoOperationResult<bool>> DeleteAsync(
@@ -665,14 +767,43 @@ public sealed class VideoProjectService : IVideoProjectService
             return null;
         }
 
-        string? relativePath = kind switch
+        string? relativePath;
+        string contentType;
+        if (kind == "asset" && assetId.HasValue)
         {
-            "proxy" => project.ProxyVideoPath,
-            "clip-proxy" when assetId.HasValue => project.SourceClips.FirstOrDefault(c => c.Id == assetId.Value)?.ProxyVideoPath,
-            "output" => project.OutputVideoPath,
-            "asset" when assetId.HasValue => project.VisualAssets.FirstOrDefault(a => a.Id == assetId.Value)?.FilePath,
-            _ => null
-        };
+            var asset = project.VisualAssets.FirstOrDefault(a => a.Id == assetId.Value);
+            relativePath = asset?.FilePath;
+            contentType = ResolveAssetContentType(asset?.MimeType, relativePath);
+        }
+        else if (kind == "asset-poster" && assetId.HasValue)
+        {
+            var asset = project.VisualAssets.FirstOrDefault(a => a.Id == assetId.Value);
+            if (!string.IsNullOrWhiteSpace(asset?.PosterFilePath))
+            {
+                relativePath = asset.PosterFilePath;
+                contentType = "image/png";
+            }
+            else if (asset is not null && asset.MimeType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+            {
+                relativePath = asset.FilePath;
+                contentType = ResolveAssetContentType(asset.MimeType, relativePath);
+            }
+            else
+            {
+                return null;
+            }
+        }
+        else
+        {
+            relativePath = kind switch
+            {
+                "proxy" => project.ProxyVideoPath,
+                "clip-proxy" when assetId.HasValue => project.SourceClips.FirstOrDefault(c => c.Id == assetId.Value)?.ProxyVideoPath,
+                "output" => project.OutputVideoPath,
+                _ => null
+            };
+            contentType = "video/mp4";
+        }
 
         if (string.IsNullOrWhiteSpace(relativePath))
         {
@@ -685,8 +816,27 @@ public sealed class VideoProjectService : IVideoProjectService
             return null;
         }
 
-        var contentType = kind == "asset" ? "image/png" : "video/mp4";
         return (fullPath, contentType);
+    }
+
+    private static string ResolveAssetContentType(string? mimeType, string? filePath)
+    {
+        if (!string.IsNullOrWhiteSpace(mimeType))
+        {
+            return mimeType.Trim();
+        }
+
+        var ext = Path.GetExtension(filePath ?? string.Empty).ToLowerInvariant();
+        return ext switch
+        {
+            ".webm" => "video/webm",
+            ".mov" => "video/quicktime",
+            ".mp4" => "video/mp4",
+            ".webp" => "image/webp",
+            ".jpg" or ".jpeg" => "image/jpeg",
+            ".gif" => "image/gif",
+            _ => "image/png"
+        };
     }
 
     private async Task<VideoSourceClipDto> BuildSourceClipDtoAsync(

@@ -370,18 +370,20 @@ describe("Video Studio UI Components", () => {
     );
 
     expect(screen.getByTestId("aspect-auto-btn")).toHaveAttribute("aria-pressed", "true");
-    fireEvent.change(screen.getByTestId("video-title-input"), { target: { value: "My Clip" } });
+    fireEvent.change(screen.getByTestId("video-description-input"), { target: { value: "Custom overview" } });
     fireEvent.click(screen.getByTestId("create-video-submit-btn"));
 
     await waitFor(() => {
       expect(createSpy).toHaveBeenCalledWith(
         expect.objectContaining({
-          title: "My Clip",
+          title: "",
+          description: "Custom overview",
           aspectRatio: "Auto",
         })
       );
     });
 
+    fireEvent.change(screen.getByTestId("video-title-input"), { target: { value: "My Clip" } });
     fireEvent.click(screen.getByTestId("aspect-9x16-btn"));
     expect(screen.getByTestId("aspect-9x16-btn")).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(screen.getByTestId("create-video-submit-btn"));
@@ -389,6 +391,7 @@ describe("Video Studio UI Components", () => {
     await waitFor(() => {
       expect(createSpy).toHaveBeenLastCalledWith(
         expect.objectContaining({
+          title: "My Clip",
           aspectRatio: "Portrait9x16",
         })
       );
@@ -544,6 +547,7 @@ describe("Video Studio UI Components", () => {
 
     expect(screen.getByText("Clip 1: part1.mp4")).toBeInTheDocument();
     expect(screen.getByText("Clip 2: part2.mov")).toBeInTheDocument();
+    expect((screen.getByTestId("video-title-input") as HTMLInputElement).value).toBe("");
 
     fireEvent.click(screen.getByLabelText("Remove part1.mp4"));
     expect(screen.queryByText("Clip 1: part1.mp4")).not.toBeInTheDocument();
@@ -979,6 +983,7 @@ describe("Video Studio UI Components", () => {
           id: "proj-1",
           userId: "user-1",
           title: "Old Title",
+          description: "Old description",
           goalPrompt: "Old goal",
           aspectRatio: "Landscape16x9",
           framingMode: "Crop",
@@ -1008,6 +1013,9 @@ describe("Video Studio UI Components", () => {
     fireEvent.change(screen.getByTestId("settings-title-input"), {
       target: { value: "Updated Title" },
     });
+    fireEvent.change(screen.getByTestId("settings-description-input"), {
+      target: { value: "Updated description" },
+    });
     fireEvent.click(screen.getByTestId("settings-aspect-9x16"));
     fireEvent.click(screen.getByTestId("settings-jumpcut-switch"));
     fireEvent.click(screen.getByTestId("settings-save-btn"));
@@ -1016,6 +1024,7 @@ describe("Video Studio UI Components", () => {
       expect(onSave).toHaveBeenCalledWith({
         projectPatch: {
           title: "Updated Title",
+          description: "Updated description",
           goalPrompt: "Old goal",
           aspectRatio: "Portrait9x16",
           framingMode: "Crop",
@@ -1169,5 +1178,53 @@ describe("Video Studio UI Components", () => {
     await waitFor(() => {
       expect(retrySpy).toHaveBeenCalledWith("proj-gap-1", "clip-failed-1");
     });
+  });
+
+  it("renders a muted video overlay element for MotionGraphic assets with fullscreen_transparent layout", () => {
+    render(
+      <EdlPreviewPlayer
+        signedProxyUrl="https://example.test/proxy.mp4"
+        edl={{
+          schemaVersion: 1,
+          aspectRatio: "16:9",
+          framingMode: "crop",
+          segments: [{ id: "seg-1", sourceStart: 0, sourceEnd: 10 }],
+          overlays: [
+            {
+              id: "ov_m1",
+              mediaAssetId: "asset-motion-1",
+              timelineStart: 0,
+              timelineEnd: 4,
+              layout: "fullscreen_transparent",
+              transition: "none",
+              transitionDurationMs: 0,
+              title: "Speaker Lower Third",
+            },
+          ],
+          audio: { normalizeLoudness: true, targetLufs: -16, crossfadeMs: 0 },
+          jumpCutSmoothing: { enabled: false, alternatingZoomFactor: 1.0 },
+        }}
+        visualAssets={[
+          {
+            id: "asset-motion-1",
+            kind: "MotionGraphic",
+            title: "Speaker Lower Third",
+            signedUrl: "https://example.test/lower-third.webm",
+            posterSignedUrl: "https://example.test/lower-third-poster.png",
+            mimeType: "video/webm",
+            durationSeconds: 4,
+            width: 1920,
+            height: 1080,
+            createdAt: "2026-01-01T00:00:00Z",
+          },
+        ]}
+        targetDurationSeconds={10}
+      />
+    );
+
+    const videoOverlay = screen.getByTestId("preview-overlay-video-ov_m1") as HTMLVideoElement;
+    expect(videoOverlay.tagName).toBe("VIDEO");
+    expect(videoOverlay.src).toBe("https://example.test/lower-third.webm");
+    expect(videoOverlay.muted).toBe(true);
   });
 });

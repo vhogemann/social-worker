@@ -11,6 +11,7 @@ public interface ISignedMediaUrlService
     string BuildSignedOutputUrl(Guid projectId);
     string BuildSignedVersionOutputUrl(Guid projectId, Guid versionId);
     string BuildSignedAssetUrl(Guid projectId, Guid assetId);
+    string BuildSignedAssetPosterUrl(Guid projectId, Guid assetId);
     string BuildSignedSubtitlesUrl(Guid projectId);
     string BuildSignedVersionSubtitlesUrl(Guid projectId, Guid versionId);
     bool ValidateSignature(Guid projectId, string resourceKind, string? resourceId, long expiresUnix, string? signature);
@@ -64,6 +65,12 @@ public sealed class SignedMediaUrlService : ISignedMediaUrlService
     {
         var id = assetId.ToString("D");
         return BuildSignedUrl(projectId, "asset", id, $"/api/videos/{projectId}/assets/{id}");
+    }
+
+    public string BuildSignedAssetPosterUrl(Guid projectId, Guid assetId)
+    {
+        var id = assetId.ToString("D");
+        return BuildSignedUrl(projectId, "asset-poster", id, $"/api/videos/{projectId}/assets/{id}/poster");
     }
 
     public string BuildSignedSubtitlesUrl(Guid projectId)

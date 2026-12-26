@@ -42,6 +42,7 @@ export const VideoCapturePage: React.FC = () => {
   const abortRef = useRef<AbortController | null>(null);
 
   const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
   const [goalPrompt, setGoalPrompt] = useState("");
   const [aspectRatio, setAspectRatio] = useState<VideoAspectRatio>("Auto");
   const [detectedSourceDims, setDetectedSourceDims] = useState<{ width: number; height: number } | null>(null);
@@ -85,10 +86,6 @@ export const VideoCapturePage: React.FC = () => {
       return next;
     });
     setError(null);
-    if (!title.trim()) {
-      const baseName = picked[0].name.replace(/\.[^/.]+$/, "");
-      setTitle(baseName);
-    }
     e.target.value = "";
   };
 
@@ -109,8 +106,7 @@ export const VideoCapturePage: React.FC = () => {
     e.preventDefault();
     setError(null);
 
-    const normalizedTitle =
-      title.trim() || selectedFiles[0]?.name.replace(/\.[^/.]+$/, "") || "Untitled Video";
+    const normalizedTitle = title.trim();
 
     const tags = tagsText
       .split(",")
@@ -125,6 +121,7 @@ export const VideoCapturePage: React.FC = () => {
     try {
       const project = await createVideoProject({
         title: normalizedTitle,
+        description: description.trim() || null,
         goalPrompt: goalPrompt.trim() || null,
         aspectRatio,
         framingMode,
@@ -275,13 +272,26 @@ export const VideoCapturePage: React.FC = () => {
               )}
 
               <TextField
-                label="Project Title"
+                label="Project Title (optional)"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="e.g. Weekly Tech Deep Dive"
+                placeholder="Leave blank to auto-generate from transcript"
+                helperText="Leave blank to automatically generate a title after transcription."
                 fullWidth
                 disabled={uploading}
                 inputProps={{ "data-testid": "video-title-input" }}
+              />
+
+              <TextField
+                label="Description (optional)"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Leave blank to auto-generate a publish-ready description after transcription"
+                multiline
+                minRows={2}
+                fullWidth
+                disabled={uploading}
+                inputProps={{ "data-testid": "video-description-input" }}
               />
 
               <TextField

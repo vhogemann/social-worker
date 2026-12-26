@@ -19,6 +19,7 @@ using SocialWorker.VisualClients.Diagrams.Models;
 using SocialWorker.VisualClients.ImageEngine;
 using SocialWorker.VisualClients.LinkPreviews.Models;
 using SocialWorker.VisualClients.LinkPreviews.Services;
+using SocialWorker.VisualClients.MotionEngine;
 using SocialWorker.VisualClients.OpenRouter;
 
 namespace SocialWorker.VideoApi.Features.Assets;
@@ -84,6 +85,17 @@ public interface IVideoVisualAssetService
         RenderVideoLinkCardRequest request,
         CancellationToken ct = default);
 
+    Task<IReadOnlyList<MotionPresetDescriptor>> ListMotionPresetsAsync(
+        CancellationToken ct = default)
+        => Task.FromResult<IReadOnlyList<MotionPresetDescriptor>>([]);
+
+    Task<VisualAssetOperationResult> GenerateMotionGraphicAsync(
+        Guid userId,
+        Guid projectId,
+        RenderVideoMotionGraphicRequest request,
+        CancellationToken ct = default)
+        => Task.FromResult(VisualAssetOperationResult.Fail("Motion graphics engine is not configured."));
+
     Task<VideoOperationResult<VideoAssetInspectionResult>> InspectAssetAsync(
         Guid userId,
         Guid projectId,
@@ -121,6 +133,7 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly CodeImageRenderer _codeRenderer;
     private readonly ILinkPreviewMetadataFetcher? _linkPreviewFetcher;
+    private readonly IMotionEngineClient? _motionEngineClient;
     private readonly VideoStudioOptions _studioOptions;
     private readonly ILogger<VideoVisualAssetService> _logger;
 
@@ -135,7 +148,8 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
         CodeImageRenderer codeRenderer,
         IOptions<VideoStudioOptions> studioOptions,
         ILogger<VideoVisualAssetService> logger,
-        ILinkPreviewMetadataFetcher? linkPreviewFetcher = null)
+        ILinkPreviewMetadataFetcher? linkPreviewFetcher = null,
+        IMotionEngineClient? motionEngineClient = null)
     {
         _db = db;
         _imageEngine = imageEngine;
@@ -148,6 +162,110 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
         _studioOptions = studioOptions.Value;
         _logger = logger;
         _linkPreviewFetcher = linkPreviewFetcher;
+        _motionEngineClient = motionEngineClient;
+    }
+
+    public async Task<IReadOnlyList<MotionPresetDescriptor>> ListMotionPresetsAsync(CancellationToken ct = default)
+    {
+        if (_motionEngineClient is null)
+        {
+            return [];
+        }
+
+        try
+        {
+            return await _motionEngineClient.ListPresetsAsync(ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Failed listing presets from motion-engine.");
+            return [];
+        }
+    }
+
+    public async Task<VisualAssetOperationResult> GenerateMotionGraphicAsync(
+        Guid userId,
+        Guid projectId,
+        RenderVideoMotionGraphicRequest request,
+        CancellationToken ct = default)
+    {
+        if (_motionEngineClient is null)
+        {
+            return VisualAssetOperationResult.Fail("Motion graphics engine is not configured.");
+        }
+
+        if (string.IsNullOrWhiteSpace(request.PresetId))
+        {
+            return VisualAssetOperationResult.Fail("presetId is required.");
+        }
+
+        var project = await _db.VideoProjects
+            .Include(p => p.Versions)
+            .FirstOrDefaultAsync(p => p.Id == projectId && p.UserId == userId, ct);
+
+        if (project is null)
+        {
+            return VisualAssetOperationResult.NotFound("Video project not found.");
+        }
+
+        var effectiveAspect = ResolveEffectiveAspectRatio(project, request.VersionId);
+        var aspectLabel = !string.IsNullOrWhiteSpace(request.AspectRatio)
+            ? request.AspectRatio.Trim()
+            : effectiveAspect == VideoAspectRatio.Portrait9x16 ? "9:16" : "16:9";
+        if (aspectLabel != "9:16" && aspectLabel != "16:9")
+        {
+            aspectLabel = effectiveAspect == VideoAspectRatio.Portrait9x16 ? "9:16" : "16:9";
+        }
+
+        var duration = Math.Clamp(request.DurationSeconds ?? 4.5, 1.0, 15.0);
+        var theme = string.Equals(request.Theme, "light", StringComparison.OrdinalIgnoreCase) ? "light" : "dark";
+        var fileId = Guid.NewGuid();
+        var assetRelPath = $"projects/{projectId:D}/assets/{fileId:D}.webm";
+        var posterRelPath = $"projects/{projectId:D}/assets/{fileId:D}_poster.png";
+
+        MotionRenderResult rendered;
+        try
+        {
+            rendered = await _motionEngineClient.RenderPresetAsync(
+                new RenderMotionPresetRequest(
+                    PresetId: request.PresetId.Trim(),
+                    AspectRatio: aspectLabel,
+                    DurationSeconds: duration,
+                    Fps: 30,
+                    Theme: theme,
+                    AccentColor: string.IsNullOrWhiteSpace(request.AccentColor) ? null : request.AccentColor.Trim(),
+                    Props: request.Props ?? new Dictionary<string, JsonElement>(),
+                    OutputRelativePath: assetRelPath,
+                    PosterRelativePath: posterRelPath),
+                ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "Motion engine failed rendering preset {PresetId} for project {ProjectId}.", request.PresetId, projectId);
+            return VisualAssetOperationResult.Fail($"Failed rendering motion graphic: {ex.Message}");
+        }
+
+        var title = string.IsNullOrWhiteSpace(request.Title)
+            ? $"Motion: {request.PresetId.Trim()}"
+            : request.Title.Trim();
+        var specJson = JsonSerializer.Serialize(request, JsonOptions);
+        var asset = VideoVisualAsset.Create(
+            projectId,
+            VideoVisualAssetKind.MotionGraphic,
+            title,
+            rendered.OutputPath,
+            rendered.Width,
+            rendered.Height,
+            specJson,
+            mimeType: string.IsNullOrWhiteSpace(rendered.MimeType) ? "video/webm" : rendered.MimeType,
+            durationSeconds: rendered.DurationSeconds,
+            posterFilePath: rendered.PosterPath);
+
+        _db.VideoVisualAssets.Add(asset);
+        await _db.SaveChangesAsync(ct);
+
+        var dto = new VideoVisualAssetDto(asset, _signedUrlService);
+        return VisualAssetOperationResult.Ok(dto, asset.FilePath, effectiveAspect);
     }
 
     public IReadOnlyList<DatasourceDescriptor> ListChartDatasources()
@@ -939,7 +1057,15 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
             return VideoOperationResult<VideoAssetInspectionResult>.NotFound($"Visual asset '{assetId:D}' not found.");
         }
 
-        var fullPath = VideoStoragePathHelper.ResolveSafePath(_studioOptions.VideosRootPath, asset.FilePath);
+        var isVideoAsset = asset.Kind == VideoVisualAssetKind.MotionGraphic
+            || !asset.MimeType.StartsWith("image/", StringComparison.OrdinalIgnoreCase);
+        var inspectRelativePath = isVideoAsset ? asset.PosterFilePath : asset.FilePath;
+        if (string.IsNullOrWhiteSpace(inspectRelativePath))
+        {
+            return VideoOperationResult<VideoAssetInspectionResult>.Fail("Visual asset has no preview poster image available for inspection.");
+        }
+
+        var fullPath = VideoStoragePathHelper.ResolveSafePath(_studioOptions.VideosRootPath, inspectRelativePath);
         if (!File.Exists(fullPath))
         {
             return VideoOperationResult<VideoAssetInspectionResult>.Fail("Visual asset file was not found on disk.");
@@ -996,6 +1122,9 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
         }
 
         var filePath = VideoStoragePathHelper.ResolveSafePath(_studioOptions.VideosRootPath, asset.FilePath);
+        var posterPath = !string.IsNullOrWhiteSpace(asset.PosterFilePath)
+            ? VideoStoragePathHelper.ResolveSafePath(_studioOptions.VideosRootPath, asset.PosterFilePath)
+            : null;
         _db.VideoVisualAssets.Remove(asset);
         await _db.SaveChangesAsync(ct);
 
@@ -1008,6 +1137,18 @@ public sealed class VideoVisualAssetService : IVideoVisualAssetService
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "Failed removing deleted visual asset file {FilePath}.", filePath);
+            }
+        }
+
+        if (posterPath is not null && File.Exists(posterPath))
+        {
+            try
+            {
+                File.Delete(posterPath);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed removing deleted visual asset poster {PosterPath}.", posterPath);
             }
         }
 

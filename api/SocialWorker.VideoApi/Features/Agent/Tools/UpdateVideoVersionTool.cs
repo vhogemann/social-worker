@@ -14,7 +14,8 @@ public sealed record UpdateVideoVersionArgs(
     string? AspectRatio = null,
     string? FramingMode = null,
     int? TargetDurationSeconds = null,
-    List<string>? Tags = null);
+    List<string>? Tags = null,
+    string? Description = null);
 
 public sealed class UpdateVideoVersionTool : AgentToolBase<UpdateVideoVersionArgs, object>
 {
@@ -31,7 +32,8 @@ public sealed class UpdateVideoVersionTool : AgentToolBase<UpdateVideoVersionArg
         "aspectRatio": { "type": "string", "enum": ["9:16", "16:9", "Portrait9x16", "Landscape16x9"] },
         "framingMode": { "type": "string", "enum": ["crop", "blur_pad", "Crop", "BlurPad"] },
         "targetDurationSeconds": { "type": "integer", "minimum": 5, "maximum": 14400 },
-        "tags": { "type": "array", "items": { "type": "string" } }
+        "tags": { "type": "array", "items": { "type": "string" } },
+        "description": { "type": "string", "description": "Optional updated publish-ready description for this version." }
       }
     }
     """);
@@ -44,7 +46,7 @@ public sealed class UpdateVideoVersionTool : AgentToolBase<UpdateVideoVersionArg
     }
 
     public override string Name => "update_video_version";
-    public override string Description => "Updates metadata (title, kind, goalPrompt, aspectRatio, framingMode, targetDurationSeconds, tags) for a project version.";
+    public override string Description => "Updates metadata (title, description, kind, goalPrompt, aspectRatio, framingMode, targetDurationSeconds, tags) for a project version.";
     public override JsonElement Parameters => Schema;
 
     public override async Task<object> ExecuteAsync(UpdateVideoVersionArgs args, AgentToolContext context)
@@ -84,7 +86,8 @@ public sealed class UpdateVideoVersionTool : AgentToolBase<UpdateVideoVersionArg
                 AspectRatio: aspect,
                 FramingMode: framing,
                 TargetDurationSeconds: args.TargetDurationSeconds,
-                Tags: args.Tags),
+                Tags: args.Tags,
+                Description: args.Description),
             context.CancellationToken);
 
         if (!result.IsSuccess || result.Value is null)

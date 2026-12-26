@@ -8,6 +8,10 @@ def _round_even(val: float) -> int:
     return n if n % 2 == 0 else n + 1
 
 
+def _is_video_overlay(path: Path) -> bool:
+    return path.suffix.lower() in {".webm", ".mov", ".mp4"}
+
+
 def _canvas_dimensions(aspect_ratio: str) -> tuple[int, int]:
     if aspect_ratio == "9:16":
         return 1080, 1920
@@ -85,6 +89,13 @@ def _overlay_layout_spec(layout: str, width: int, height: int) -> tuple[str, str
             f"scale=trunc(iw/2)*2:trunc(ih/2)*2",
             "(W-w)/2",
             f"H-h-{margin_y}",
+        )
+    if layout == "fullscreen_transparent":
+        return (
+            f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=0x00000000",
+            "0",
+            "0",
         )
     return (
         f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
@@ -235,13 +246,22 @@ def build_render_filtergraph(
         input_index = overlay_input_offset + ov_idx
         scale_filter, pos_x, pos_y = _overlay_layout_spec(ov.layout, width, height)
         ov_dur = ov.timelineEnd - ov.timelineStart
+        is_video = _is_video_overlay(resolved_overlay_paths[ov_idx])
 
-        ov_chain = [
-            f"trim=duration={ov.timelineEnd + 0.1:.3f}",
-            "setpts=PTS-STARTPTS",
-            "format=rgba",
-            scale_filter,
-        ]
+        if is_video:
+            ov_chain = [
+                f"setpts=PTS-STARTPTS+{ov.timelineStart:.3f}/TB",
+                "fps=30",
+                "format=rgba",
+                scale_filter,
+            ]
+        else:
+            ov_chain = [
+                f"trim=duration={ov.timelineEnd + 0.1:.3f}",
+                "setpts=PTS-STARTPTS",
+                "format=rgba",
+                scale_filter,
+            ]
         if ov.transition == "fade" and ov.transitionDurationMs > 0:
             fade_s = min(ov.transitionDurationMs / 1000.0, ov_dur * 0.4)
             if fade_s > 0.01:
@@ -251,9 +271,9 @@ def build_render_filtergraph(
         ov_label = f"ov{ov_idx}"
         next_video_label = f"v_ov_{ov_idx}"
         lines.append(f"[{input_index}:v]{','.join(ov_chain)}[{ov_label}];")
+        overlay_opts = f"enable='between(t,{ov.timelineStart:.3f},{ov.timelineEnd:.3f})':shortest=0:eof_action=pass"
         lines.append(
-            f"[{current_video_label}][{ov_label}]overlay={pos_x}:{pos_y}:"
-            f"enable='between(t,{ov.timelineStart:.3f},{ov.timelineEnd:.3f})':eof_action=pass[{next_video_label}];"
+            f"[{current_video_label}][{ov_label}]overlay={pos_x}:{pos_y}:{overlay_opts}[{next_video_label}];"
         )
         current_video_label = next_video_label
 

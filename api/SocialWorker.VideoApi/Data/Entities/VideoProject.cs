@@ -5,6 +5,9 @@ namespace SocialWorker.VideoApi.Data.Entities;
 
 public class VideoProject
 {
+    public const string DefaultUntitledTitle = "Untitled Video";
+    public const int MaxDescriptionLength = 5000;
+
     protected VideoProject()
     {
     }
@@ -12,6 +15,7 @@ public class VideoProject
     public Guid Id { get; private set; }
     public Guid UserId { get; private set; }
     public string Title { get; private set; } = string.Empty;
+    public string? Description { get; private set; }
     public string? GoalPrompt { get; private set; }
     public VideoAspectRatio AspectRatio { get; private set; }
     public VideoFramingMode FramingMode { get; private set; }
@@ -58,14 +62,15 @@ public class VideoProject
         VideoFramingMode framingMode = VideoFramingMode.Crop,
         int targetDurationSeconds = 600,
         string? language = null,
-        IEnumerable<string>? tags = null)
+        IEnumerable<string>? tags = null,
+        string? description = null)
     {
         if (userId == Guid.Empty)
         {
             throw new ArgumentException("UserId is required.", nameof(userId));
         }
 
-        var normalizedTitle = string.IsNullOrWhiteSpace(title) ? "Untitled Video" : title.Trim();
+        var normalizedTitle = string.IsNullOrWhiteSpace(title) ? DefaultUntitledTitle : title.Trim();
         if (normalizedTitle.Length > 200)
         {
             normalizedTitle = normalizedTitle[..200];
@@ -82,6 +87,7 @@ public class VideoProject
             Id = Guid.NewGuid(),
             UserId = userId,
             Title = normalizedTitle,
+            Description = NormalizeDescription(description),
             GoalPrompt = string.IsNullOrWhiteSpace(goalPrompt) ? null : goalPrompt.Trim(),
             AspectRatio = aspectRatio,
             FramingMode = framingMode,
@@ -108,12 +114,18 @@ public class VideoProject
         VideoFramingMode? framingMode,
         int? targetDurationSeconds,
         string? language,
-        IEnumerable<string>? tags)
+        IEnumerable<string>? tags,
+        string? description = null)
     {
         if (!string.IsNullOrWhiteSpace(title))
         {
             var trimmed = title.Trim();
             Title = trimmed.Length > 200 ? trimmed[..200] : trimmed;
+        }
+
+        if (description is not null)
+        {
+            Description = NormalizeDescription(description);
         }
 
         if (goalPrompt is not null)
@@ -151,6 +163,26 @@ public class VideoProject
         if (tags is not null)
         {
             TagsJson = SerializeTags(tags);
+        }
+
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    public bool HasPlaceholderTitle()
+        => string.IsNullOrWhiteSpace(Title)
+           || string.Equals(Title.Trim(), DefaultUntitledTitle, StringComparison.OrdinalIgnoreCase);
+
+    public void ApplyGeneratedMetadata(string? title, string? description, bool overwriteTitle = false)
+    {
+        if (!string.IsNullOrWhiteSpace(title) && (overwriteTitle || HasPlaceholderTitle()))
+        {
+            var trimmed = title.Trim();
+            Title = trimmed.Length > 200 ? trimmed[..200] : trimmed;
+        }
+
+        if (!string.IsNullOrWhiteSpace(description))
+        {
+            Description = NormalizeDescription(description);
         }
 
         UpdatedAt = DateTime.UtcNow;
@@ -301,6 +333,7 @@ public class VideoProject
         }
 
         GoalPrompt = primary.GoalPrompt;
+        Description = primary.Description;
         AspectRatio = primary.AspectRatio;
         FramingMode = primary.FramingMode;
         TargetDurationSeconds = primary.TargetDurationSeconds;
@@ -449,6 +482,17 @@ public class VideoProject
             .ToList();
 
         return JsonSerializer.Serialize(normalized);
+    }
+
+    private static string? NormalizeDescription(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        var normalized = value.Replace("\r\n", "\n", StringComparison.Ordinal).Trim();
+        return normalized.Length > MaxDescriptionLength ? normalized[..MaxDescriptionLength] : normalized;
     }
 
     private static string TruncateStatus(string value)

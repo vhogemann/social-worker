@@ -34,6 +34,7 @@ public class VideoStudioDbContext : DbContext, IBackgroundTaskDbContext
         {
             e.HasKey(x => x.Id);
             e.Property(x => x.Title).HasMaxLength(200);
+            e.Property(x => x.Description).HasColumnType("text");
             e.Property(x => x.GoalPrompt).HasColumnType("text");
             e.Property(x => x.Language).HasMaxLength(16);
             e.Property(x => x.StatusMessage).HasMaxLength(1000);
@@ -99,6 +100,7 @@ public class VideoStudioDbContext : DbContext, IBackgroundTaskDbContext
         {
             e.HasKey(x => x.Id);
             e.Property(x => x.Title).HasMaxLength(200);
+            e.Property(x => x.Description).HasColumnType("text");
             e.Property(x => x.GoalPrompt).HasColumnType("text");
             e.Property(x => x.StatusMessage).HasMaxLength(1000);
             e.Property(x => x.ErrorMessage).HasColumnType("text");
@@ -148,6 +150,8 @@ public class VideoStudioDbContext : DbContext, IBackgroundTaskDbContext
             e.Property(x => x.Title).HasMaxLength(200);
             e.Property(x => x.PromptOrSpecJson).HasColumnType("text");
             e.Property(x => x.FilePath).HasMaxLength(500);
+            e.Property(x => x.MimeType).HasMaxLength(100);
+            e.Property(x => x.PosterFilePath).HasMaxLength(500);
             e.HasIndex(x => x.ProjectId);
             e.HasOne(x => x.Project)
                 .WithMany(x => x.VisualAssets)

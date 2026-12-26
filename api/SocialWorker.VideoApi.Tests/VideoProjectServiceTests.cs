@@ -5,6 +5,7 @@ using SocialWorker.VideoApi.Data.Entities;
 using SocialWorker.VideoApi.Features.Edl.Models;
 using SocialWorker.VideoApi.Features.Edl.Services;
 using SocialWorker.VideoApi.Features.MediaPipeline;
+using SocialWorker.VideoApi.Features.Metadata;
 using SocialWorker.VideoApi.Features.Projects;
 using SocialWorker.VideoApi.Infrastructure;
 
@@ -462,5 +463,152 @@ public class VideoProjectServiceTests
         Assert.Equal(VideoProjectStatus.Ingesting, project.Status);
         Assert.Single(queue.Enqueued);
         Assert.Equal(VideoIngestTaskHandler.TaskTypeName, queue.Enqueued[0].TaskType);
+    }
+
+    [Fact]
+    public async Task MetadataUpdateAndRegenerate_SupportsPrimaryAndSecondaryVersionsIndependently()
+    {
+        await using var testDb = await SqliteTestDb.CreateAsync();
+        using var workspace = new TempVideoWorkspace();
+        var queue = new FakeBackgroundTaskQueue();
+        var options = Options.Create(new VideoStudioOptions
+        {
+            VideosRootPath = workspace.VideosRoot,
+            TranscriptsRootPath = workspace.TranscriptsRoot
+        });
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Auth:JwtSecret"] = "test-secret-key-for-signed-urls-32-chars"
+            })
+            .Build();
+        var signedUrls = new SignedMediaUrlService(config, options);
+        var edlValidator = new VideoEdlValidator();
+        var edlBuilder = new VideoBaselineEdlBuilder(options);
+        var packageBuilder = new VideoPackageBuilder(options, NullLogger<VideoPackageBuilder>.Instance);
+        var versionService = new VideoVersionService(
+            testDb.Db,
+            edlValidator,
+            edlBuilder,
+            new VideoVersionEdlDeriver(),
+            packageBuilder,
+            signedUrls,
+            queue,
+            options,
+            NullLogger<VideoVersionService>.Instance);
+
+        var generator = new StubMetadataGenerator();
+        var service = new VideoProjectService(
+            testDb.Db,
+            edlValidator,
+            edlBuilder,
+            packageBuilder,
+            signedUrls,
+            queue,
+            options,
+            NullLogger<VideoProjectService>.Instance,
+            captionBuilder: null,
+            versionService: versionService,
+            metadataGenerator: generator);
+
+        var userId = Guid.NewGuid();
+        var created = await service.CreateAsync(userId, new CreateVideoProjectRequest(
+            "Initial Episode",
+            Description: "Initial description"));
+        Assert.True(created.IsSuccess);
+        Assert.Equal("Initial description", created.Value!.Description);
+
+        var projectId = created.Value.Id;
+
+        var missingTranscriptRes = await service.RegenerateMetadataAsync(
+            userId,
+            projectId,
+            null,
+            new RegenerateVideoMetadataRequest());
+        Assert.False(missingTranscriptRes.IsSuccess);
+        Assert.Contains("Transcript is not available", missingTranscriptRes.Error);
+
+        var transcriptRel = $"projects/{projectId:D}/transcript.json";
+        var transcriptFull = Path.Combine(workspace.TranscriptsRoot, "projects", projectId.ToString("D"), "transcript.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(transcriptFull)!);
+        await File.WriteAllTextAsync(transcriptFull, System.Text.Json.JsonSerializer.Serialize(new TranscriptDocumentDto(
+            transcriptRel,
+            "en",
+            45.0,
+            "Deep dive into caching strategies.",
+            [new TranscriptSegmentDto(0, 0.0, 30.0, "Deep dive into caching strategies.", [])])));
+
+        var projectEntity = await testDb.Db.VideoProjects.FindAsync(projectId);
+        projectEntity!.MarkRawUploaded($"projects/{projectId:D}/raw.mp4");
+        projectEntity.ApplyAnalysisResults(45.0, 1920, 1080, 30.0, "a.wav", "p.mp4", "[]", "[]");
+        projectEntity.ApplyTranscriptAndInitialEdl(
+            transcriptRel,
+            "en",
+            System.Text.Json.JsonSerializer.Serialize(new VideoEdl
+            {
+                Segments = [new VideoEdlSegment { Id = "seg_01", SourceStart = 0, SourceEnd = 30 }]
+            }),
+            1);
+        var primaryEntity = await testDb.Db.VideoProjectVersions.FindAsync(projectId);
+        primaryEntity!.ApplyEdlRevision(projectEntity.CurrentEdlJson!, 1);
+        await testDb.Db.SaveChangesAsync();
+
+        var shortRes = await versionService.CreateAsync(userId, projectId, new CreateVideoVersionRequest(
+            Title: "Caching Short",
+            Kind: VideoVersionKind.Short,
+            Description: "Short initial description",
+            SegmentIds: ["seg_01"]));
+        Assert.True(shortRes.IsSuccess);
+        var shortId = shortRes.Value!.Id;
+
+        generator.NextResult = new GeneratedVideoMetadata("AI Main Title", "AI Main Description");
+        var regenMain = await service.RegenerateMetadataAsync(
+            userId,
+            projectId,
+            null,
+            new RegenerateVideoMetadataRequest(Instructions: "Highlight Redis"));
+        Assert.True(regenMain.IsSuccess);
+        Assert.Equal("AI Main Title", regenMain.Value!.Title);
+        Assert.Equal("AI Main Description", regenMain.Value.Description);
+        Assert.True(regenMain.Value.IsPrimary);
+
+        var detailAfterMain = await service.GetDetailAsync(userId, projectId);
+        Assert.Equal("AI Main Title", detailAfterMain.Value!.Project.Title);
+        Assert.Equal("AI Main Description", detailAfterMain.Value.Project.Description);
+        var mainVerDto = Assert.Single(detailAfterMain.Value.Versions!, v => v.IsPrimary);
+        Assert.Equal("Main Edit", mainVerDto.Title);
+        Assert.Equal("AI Main Description", mainVerDto.Description);
+
+        generator.NextResult = new GeneratedVideoMetadata("AI Short Hook", "AI Short Description");
+        var regenShort = await service.RegenerateMetadataAsync(
+            userId,
+            projectId,
+            shortId,
+            new RegenerateVideoMetadataRequest());
+        Assert.True(regenShort.IsSuccess);
+        Assert.Equal("AI Short Hook", regenShort.Value!.Title);
+        Assert.Equal("AI Short Description", regenShort.Value.Description);
+        Assert.False(regenShort.Value.IsPrimary);
+
+        var detailAfterShort = await service.GetDetailAsync(userId, projectId, shortId);
+        Assert.Equal("AI Main Title", detailAfterShort.Value!.Project.Title);
+        Assert.Equal("AI Main Description", detailAfterShort.Value.Project.Description);
+        var shortPkg = await service.GetPackageInternalAsync(projectId, shortId);
+        Assert.Equal("AI Short Description", shortPkg.Value!.Description);
+
+        var cleared = await service.UpdateMetadataAsync(userId, projectId, new UpdateVideoProjectRequest(
+            Title: "Manual Title",
+            Description: ""));
+        Assert.True(cleared.IsSuccess);
+        Assert.Equal("Manual Title", cleared.Value!.Title);
+        Assert.Null(cleared.Value.Description);
+    }
+
+    private sealed class StubMetadataGenerator : IVideoMetadataGenerator
+    {
+        public GeneratedVideoMetadata? NextResult { get; set; }
+
+        public Task<GeneratedVideoMetadata?> GenerateAsync(VideoMetadataGenerationContext context, CancellationToken ct = default)
+            => Task.FromResult(NextResult);
     }
 }

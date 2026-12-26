@@ -58,21 +58,28 @@ public static class VideoOverlayLayoutGuide
         var pipSize = FitInside(assetWidth, assetHeight, pipBoxW, pipBoxH);
         var lowerSize = FitInside(assetWidth, assetHeight, lowerBoxW, lowerBoxH);
 
+        var isMotionGraphic = kind == VideoVisualAssetKind.MotionGraphic;
         var isTextRichOverlay = kind is VideoVisualAssetKind.Chart
             or VideoVisualAssetKind.Diagram
             or VideoVisualAssetKind.TemplateCard
             or VideoVisualAssetKind.CodeBlock
             or VideoVisualAssetKind.LinkCard;
         var isCompactBanner = kind == VideoVisualAssetKind.LinkCard && assetWidth > assetHeight * 2;
-        IReadOnlyList<string> recommendedLayouts = isCompactBanner
-            ? ["lower_third", "split_top"]
-            : isTextRichOverlay
-                ? ["fullscreen", "split_top"]
-                : ["fullscreen", "split_top", "pip_top_right", "pip_bottom_right"];
+        IReadOnlyList<string> recommendedLayouts = isMotionGraphic
+            ? ["fullscreen_transparent", "lower_third", "split_top"]
+            : isCompactBanner
+                ? ["lower_third", "split_top"]
+                : isTextRichOverlay
+                    ? ["fullscreen", "split_top"]
+                    : ["fullscreen", "split_top", "pip_top_right", "pip_bottom_right"];
 
         var canvasLabel = $"{canvasW}x{canvasH}";
         string? warning = null;
-        if (isCompactBanner && (pipSize.Width < 500 || pipSize.Height < 140))
+        if (isMotionGraphic)
+        {
+            warning = null;
+        }
+        else if (isCompactBanner && (pipSize.Width < 500 || pipSize.Height < 140))
         {
             warning = $"In pip_top_right/pip_bottom_right this compact LinkCard renders at only {pipSize.Label}px on {canvasLabel}. Use 'lower_third' ({lowerSize.Label}px) or 'split_top' ({splitSize.Label}px) instead.";
         }
@@ -118,6 +125,7 @@ public static class VideoOverlayLayoutGuide
         return string.Join(Environment.NewLine,
             $"Overlay Anchor Modes & Visibility Guide (Canvas: {ratioLabel}, {w}x{h}px):",
             $"- `fullscreen`: 100% W x 100% H (up to {w}x{h}px, dark backdrop). Best for elaborate Mermaid diagrams, labeled charts, social template cards, code blocks, detailed illustrations, and full-bleed B-roll.",
+            $"- `fullscreen_transparent`: 100% W x 100% H (up to {w}x{h}px, transparent alpha background with no dark backdrop). REQUIRED default for animated MotionGraphic WebM overlays (animated lower-thirds, stat counters, kinetic callouts, growing bar charts, code reveals, chapter bumpers).",
             $"- `split_top`: 100% W x 45% H (up to {w}x{splitH}px, top panel with dark backdrop, speaker remains visible below). Best for medium charts/flowcharts/cards/code blocks when keeping the speaker on screen while preserving full width.",
             $"- `pip_top_right` / `pip_bottom_right`: compact corner box (up to {pipWPercent} W x {pipHPercent} H, max {pipW}x{pipH}px). ONLY for simple icons, bold single-subject photos, or minimal callouts. Do NOT use for detailed diagrams, social template cards, or text-heavy charts.",
             $"- `lower_third`: wide short bottom banner (up to {lowerWPercent} W x {lowerHPercent} H, max {lowerW}x{lowerH}px). ONLY for wide horizontal banners/captions; too short for tall charts, cards, or multi-row diagrams.",

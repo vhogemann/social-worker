@@ -141,3 +141,33 @@ def test_resolve_video_path_blocks_traversal(tmp_path, monkeypatch):
     with pytest.raises(HTTPException) as exc:
         resolve_video_path("../../etc/passwd")
     assert exc.value.status_code == 400
+
+
+def test_filtergraph_webm_overlay_shifts_pts_and_uses_transparent_padding():
+    edl = VideoEdl(
+        aspectRatio="16:9",
+        segments=[EdlSegment(id="seg_01", sourceStart=0.0, sourceEnd=10.0)],
+        overlays=[
+            EdlOverlay(
+                id="ov_motion",
+                filePath="assets/lower_third.webm",
+                timelineStart=2.0,
+                timelineEnd=6.5,
+                layout="fullscreen_transparent",
+                transition="none",
+            )
+        ],
+    )
+
+    script, duration = build_render_filtergraph(
+        edl,
+        has_audio=True,
+        resolved_overlay_paths=[Path("/videos/assets/lower_third.webm")],
+    )
+
+    assert duration == 10.0
+    assert "setpts=PTS-STARTPTS+2.000/TB,fps=30,format=rgba" in script
+    assert "pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=0x00000000" in script
+    assert "trim=duration=" not in script
+    assert "shortest=0:eof_action=pass" in script
+    assert "enable='between(t,2.000,6.500)'" in script

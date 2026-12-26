@@ -14,6 +14,9 @@ public class VideoVisualAsset
     public string FilePath { get; private set; } = string.Empty;
     public int Width { get; private set; }
     public int Height { get; private set; }
+    public string MimeType { get; private set; } = "image/png";
+    public double? DurationSeconds { get; private set; }
+    public string? PosterFilePath { get; private set; }
     public DateTime CreatedAt { get; private set; }
 
     public VideoProject? Project { get; private set; }
@@ -25,7 +28,10 @@ public class VideoVisualAsset
         string filePath,
         int width,
         int height,
-        string? promptOrSpecJson = null)
+        string? promptOrSpecJson = null,
+        string mimeType = "image/png",
+        double? durationSeconds = null,
+        string? posterFilePath = null)
     {
         if (projectId == Guid.Empty)
         {
@@ -36,6 +42,7 @@ public class VideoVisualAsset
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
 
         var trimmedTitle = title.Trim();
+        var normalizedMime = string.IsNullOrWhiteSpace(mimeType) ? "image/png" : mimeType.Trim();
         return new VideoVisualAsset
         {
             Id = Guid.NewGuid(),
@@ -46,6 +53,9 @@ public class VideoVisualAsset
             FilePath = filePath,
             Width = Math.Max(0, width),
             Height = Math.Max(0, height),
+            MimeType = normalizedMime.Length > 100 ? normalizedMime[..100] : normalizedMime,
+            DurationSeconds = durationSeconds,
+            PosterFilePath = string.IsNullOrWhiteSpace(posterFilePath) ? null : posterFilePath.Trim(),
             CreatedAt = DateTime.UtcNow
         };
     }

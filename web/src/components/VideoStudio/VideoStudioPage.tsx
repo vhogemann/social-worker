@@ -45,6 +45,8 @@ import {
   getVideoProject,
   rebuildVersionBaselineEdl,
   rebuildVideoBaselineEdl,
+  regenerateVersionMetadata,
+  regenerateVideoMetadata,
   renameVideoClip,
   restoreVersionEdlRevision,
   restoreVideoEdlRevision,
@@ -61,6 +63,7 @@ import {
   uploadVideoVisualAsset,
   type CreateVideoVersionRequest,
   type LinkCardLayout,
+  type RegenerateVideoMetadataRequest,
   type VideoAgentMessage,
   type VideoAgentQuestionAnswer,
   type VideoAgentQuestionBatch,
@@ -70,6 +73,7 @@ import {
   type VideoVisualAssetDto,
 } from "../../api/videos";
 import { AddLinkCardDialog } from "./AddLinkCardDialog";
+import { AddMotionGraphicDialog } from "./AddMotionGraphicDialog";
 import { AgentQuestionCards } from "./AgentQuestionCards";
 import { CaptionsPanel } from "./CaptionsPanel";
 import { CreateVersionDialog } from "./CreateVersionDialog";
@@ -78,6 +82,7 @@ import { EdlTimeline } from "./EdlTimeline";
 import { ProjectSettingsDialog, type ProjectSettingsSavePayload } from "./ProjectSettingsDialog";
 import { TranscriptPanel } from "./TranscriptPanel";
 import { VersionsPanel } from "./VersionsPanel";
+import { VideoMetadataPanel } from "./VideoMetadataPanel";
 import {
   addOverlayToEdl,
   formatTimecode,
@@ -137,8 +142,11 @@ export const VideoStudioPage: React.FC = () => {
   const [editingClipId, setEditingClipId] = useState<string | null>(null);
   const [editingClipTitle, setEditingClipTitle] = useState("");
   const [linkCardDialogOpen, setLinkCardDialogOpen] = useState(false);
+  const [motionDialogOpen, setMotionDialogOpen] = useState(false);
   const [settingsDialogOpen, setSettingsDialogOpen] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [savingMetadata, setSavingMetadata] = useState(false);
+  const [regeneratingMetadata, setRegeneratingMetadata] = useState(false);
   const [createVersionOpen, setCreateVersionOpen] = useState(false);
   const [createVersionSource, setCreateVersionSource] = useState<VideoVersionSummaryDto | null>(null);
   const [creatingVersion, setCreatingVersion] = useState(false);
@@ -506,6 +514,49 @@ export const VideoStudioPage: React.FC = () => {
       await loadAll();
     } finally {
       setSavingSettings(false);
+    }
+  };
+
+  const handleSaveMetadata = async (patch: { title: string; description: string }) => {
+    if (!id) return;
+    setSavingMetadata(true);
+    setError(null);
+    try {
+      if (isSecondaryVersion && activeVersion) {
+        await updateVideoVersion(id, activeVersion.id, {
+          title: patch.title,
+          description: patch.description,
+        });
+      } else {
+        await updateVideoProject(id, {
+          title: patch.title,
+          description: patch.description,
+        });
+      }
+      await loadAll({ preserveDirtyEdl: true });
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed saving title and description.");
+      throw err;
+    } finally {
+      setSavingMetadata(false);
+    }
+  };
+
+  const handleRegenerateMetadata = async (req?: RegenerateVideoMetadataRequest) => {
+    if (!id) return;
+    setRegeneratingMetadata(true);
+    setError(null);
+    try {
+      if (isSecondaryVersion && activeVersion) {
+        await regenerateVersionMetadata(id, activeVersion.id, req);
+      } else {
+        await regenerateVideoMetadata(id, req);
+      }
+      await loadAll({ preserveDirtyEdl: true });
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed generating title and description.");
+    } finally {
+      setRegeneratingMetadata(false);
     }
   };
 
@@ -987,6 +1038,22 @@ export const VideoStudioPage: React.FC = () => {
         </Box>
       )}
 
+      <VideoMetadataPanel
+        title={isSecondaryVersion && activeVersion ? activeVersion.title : project.title}
+        description={isSecondaryVersion && activeVersion ? activeVersion.description : project.description}
+        versionLabel={
+          isSecondaryVersion && activeVersion
+            ? `${activeVersion.kind} · ${activeVersion.title}`
+            : activeVersion?.title ?? "Main Edit"
+        }
+        isIngesting={project.status === "Ingesting" || anyClipIngesting}
+        canGenerate={totalTranscriptLines > 0 && project.status !== "Uploading" && project.status !== "Ingesting"}
+        saving={savingMetadata}
+        regenerating={regeneratingMetadata}
+        onSave={handleSaveMetadata}
+        onRegenerate={handleRegenerateMetadata}
+      />
+
       {project.status === "Uploading" && (
         <Card variant="outlined" sx={{ mb: 2, borderRadius: 2.5 }}>
           <CardContent>
@@ -1260,6 +1327,15 @@ export const VideoStudioPage: React.FC = () => {
                   >
                     Add Link Card
                   </Button>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    startIcon={<AutoAwesomeOutlinedIcon />}
+                    onClick={() => setMotionDialogOpen(true)}
+                    data-testid="add-motion-graphic-btn"
+                  >
+                    Add Motion Graphic
+                  </Button>
                 </Stack>
               </Stack>
 
@@ -1274,17 +1350,34 @@ export const VideoStudioPage: React.FC = () => {
                       (o) => o.mediaAssetId === asset.id
                     );
                     const isDeletingAsset = busyAssetId === asset.id;
+                    const isMotion = asset.kind === "MotionGraphic" || Boolean(asset.mimeType?.startsWith("video/"));
+                    const previewSrc = isMotion ? (asset.posterSignedUrl ?? asset.signedUrl) : asset.signedUrl;
                     return (
                       <Card key={asset.id} variant="outlined" sx={{ borderRadius: 2 }}>
-                        <img
-                          src={asset.signedUrl}
-                          alt={asset.title}
-                          className="w-full h-36 object-contain bg-black"
-                        />
+                        {isMotion && !asset.posterSignedUrl ? (
+                          <video
+                            src={asset.signedUrl}
+                            muted
+                            loop
+                            playsInline
+                            className="w-full h-36 object-contain bg-black"
+                          />
+                        ) : (
+                          <img
+                            src={previewSrc}
+                            alt={asset.title}
+                            className="w-full h-36 object-contain bg-black"
+                          />
+                        )}
                         <CardContent sx={{ p: 1.5 }}>
                           <Stack direction="row" spacing={0.75} alignItems="center" justifyContent="space-between" sx={{ mb: 0.75 }}>
                             <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap">
-                              <Chip size="small" label={asset.kind} />
+                              <Chip size="small" label={isMotion ? "Motion" : asset.kind} color={isMotion ? "secondary" : "default"} />
+                              {isMotion && asset.durationSeconds && (
+                                <Typography variant="caption" color="text.secondary">
+                                  {asset.durationSeconds.toFixed(1)}s WebM
+                                </Typography>
+                              )}
                               <Typography variant="caption" color="text.secondary">
                                 {asset.width}x{asset.height}
                               </Typography>
@@ -1578,6 +1671,34 @@ export const VideoStudioPage: React.FC = () => {
               asset,
               currentTimelineTime,
               targetLayout
+            );
+            setDraftEdl(nextEdl);
+            setEdlDirty(true);
+          }
+        }}
+      />
+
+      <AddMotionGraphicDialog
+        open={motionDialogOpen}
+        projectId={project.id}
+        versionId={isSecondaryVersion ? activeVersion?.id : null}
+        hasEdl={Boolean(effectiveEdl)}
+        onClose={() => setMotionDialogOpen(false)}
+        onCreated={(asset, opts) => {
+          setDetail((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  visualAssets: [...prev.visualAssets, asset],
+                }
+              : prev
+          );
+          if (opts.placeOnTimeline && effectiveEdl) {
+            const { edl: nextEdl } = addOverlayToEdl(
+              effectiveEdl,
+              asset,
+              currentTimelineTime,
+              opts.layout
             );
             setDraftEdl(nextEdl);
             setEdlDirty(true);

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
@@ -9,12 +10,17 @@ using Microsoft.Extensions.Logging.Abstractions;
 using SocialWorker.Api.Data;
 using SocialWorker.Api.Data.Entities;
 using SocialWorker.Api.Features.Feeds;
+using SocialWorker.Api.Features.Media;
 using SocialWorker.Api.Features.Workflows;
 using SocialWorker.Api.Features.Workflows.Handlers;
 using SocialWorker.Api.Features.Workflows.Models;
 using SocialWorker.Api.Features.Workflows.Services;
 using SocialWorker.BackgroundTasks.Abstractions;
 using SocialWorker.BackgroundTasks.Models;
+using SocialWorker.VisualClients.Charts.Models;
+using SocialWorker.VisualClients.Diagrams.Models;
+using SocialWorker.VisualClients.ImageEngine;
+using SocialWorker.VisualClients.LinkPreviews.Models;
 using Xunit;
 
 namespace SocialWorker.Api.Tests.Features.Workflows;
@@ -106,7 +112,8 @@ public sealed class VideoStudioWorkflowSourceTests : SqliteTestBase
                     "/videos/out.mp4",
                     420.0,
                     "/videos/proxy.mp4",
-                    DateTime.UtcNow)
+                    DateTime.UtcNow,
+                    Description: "AI-generated launch episode overview.\n\n- Benchmark gains")
             }
         };
 
@@ -131,6 +138,15 @@ public sealed class VideoStudioWorkflowSourceTests : SqliteTestBase
         Assert.Single(orchestration.Calls);
         Assert.Equal(matchingWf.Id, orchestration.Calls[0].Workflow.Id);
         Assert.Equal(VideoStudioWorkflowSourceHandler.BuildSourceReference(videoProjectId), orchestration.Calls[0].ItemLink);
+
+        var createdDraftId = orchestration.Calls[0].Draft.Id;
+        var linkedSource = await db.DraftSources
+            .Where(ds => ds.DraftId == createdDraftId)
+            .Select(ds => ds.Source)
+            .FirstAsync();
+        Assert.Contains("## Description", linkedSource.Content);
+        Assert.Contains("AI-generated launch episode overview.", linkedSource.Content);
+        Assert.Contains("AI-generated launch episode overview.", linkedSource.Summary);
 
         var res2 = await readyHandler.ExecuteAsync(
             new WorkflowVideoReadyPayload(videoProjectId, user.Id, "New AI Studio", "/videos/out.mp4", 420.0),
@@ -176,5 +192,134 @@ public sealed class VideoStudioWorkflowSourceTests : SqliteTestBase
         Assert.Single(importedWf.WorkflowSources);
         Assert.Equal(WorkflowSourceKind.VideoStudio, importedWf.WorkflowSources.First().Kind);
         Assert.Equal(cfgJson, importedWf.WorkflowSources.First().ConfigurationJson);
+    }
+
+    private sealed class FakeImageEngineClient(byte[] pngBytes) : IImageEngineClient
+    {
+        public Task<ImageTransformResult> ResizeImageAsync(Stream stream, string mimeType, int maxDimension = 1200, CancellationToken ct = default)
+            => Task.FromResult(new ImageTransformResult(pngBytes, 1920, 1080, "image/png"));
+
+        public Task<ImageTransformResult> FormatAspectRatioAsync(Stream stream, string mimeType, string targetRatio = "1:1", string fitMode = "blur_padding", CancellationToken ct = default)
+            => Task.FromResult(new ImageTransformResult(pngBytes, 1920, 1080, "image/png"));
+
+        public Task<byte[]> RenderTemplateAsync(string templateJson, IDictionary<string, string>? slots = null, IDictionary<string, (Stream Stream, string FileName, string MimeType)>? images = null, CancellationToken ct = default)
+            => Task.FromResult(pngBytes);
+
+        public Task<byte[]> RenderChartAsync(ChartRenderRequest request, CancellationToken ct = default)
+            => Task.FromResult(pngBytes);
+
+        public Task<byte[]> RenderDiagramAsync(DiagramRenderRequest request, CancellationToken ct = default)
+            => Task.FromResult(pngBytes);
+
+        public Task<byte[]> RenderLinkCardAsync(LinkCardRenderRequest request, CancellationToken ct = default)
+            => Task.FromResult(pngBytes);
+
+        public Task<bool> HealthCheckAsync(CancellationToken ct = default)
+            => Task.FromResult(true);
+    }
+
+    [Fact]
+    public async Task Handler_AttachesPosterPngForVideoWebmVisualAssets()
+    {
+        byte[] minimalPng =
+        [
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+            0x00, 0x00, 0x07, 0x80, 0x00, 0x00, 0x04, 0x38,
+            0x08, 0x02, 0x00, 0x00, 0x00
+        ];
+
+        var tempDir = Path.Combine(Path.GetTempPath(), $"sw-wf-motion-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var webmPath = Path.Combine(tempDir, "motion.webm");
+            var posterPath = Path.Combine(tempDir, "motion_poster.png");
+            await File.WriteAllBytesAsync(webmPath, [0x1A, 0x45, 0xDF, 0xA3]);
+            await File.WriteAllBytesAsync(posterPath, minimalPng);
+
+            using var db = CreateDbContext();
+            db.Database.EnsureCreated();
+            var user = CreateSeedUser(db);
+
+            var wf = AutomationWorkflow.Create(user.Id, "Motion Attachment Workflow", "Draft thread");
+            var wfSource = AutomationWorkflowSource.CreateVideoStudioSource(
+                wf.Id,
+                JsonSerializer.Serialize(new VideoStudioSourceConfig([], AttachVisualAssets: true)));
+            wf.WorkflowSources.Add(wfSource);
+            db.AutomationWorkflows.Add(wf);
+            await db.SaveChangesAsync();
+
+            var videoProjectId = Guid.NewGuid();
+            var assetId = Guid.NewGuid();
+            var assetWithNoPosterId = Guid.NewGuid();
+            var client = new FakeVideoStudioClient
+            {
+                Packages = new Dictionary<Guid, VideoStudioPackageDto>
+                {
+                    [videoProjectId] = new VideoStudioPackageDto(
+                        videoProjectId,
+                        user.Id,
+                        "Motion Graphic Video",
+                        "Rendered",
+                        "en",
+                        [],
+                        "Transcript text",
+                        [new VideoStudioTranscriptSegmentDto(0, 0.0, 3.0, "Transcript text")],
+                        [
+                            new VideoStudioPackageAssetDto(
+                                assetId,
+                                "MotionGraphic",
+                                "Lower Third",
+                                webmPath,
+                                1920,
+                                1080,
+                                MimeType: "video/webm",
+                                PosterFilePath: posterPath),
+                            new VideoStudioPackageAssetDto(
+                                assetWithNoPosterId,
+                                "MotionGraphic",
+                                "No Poster Motion",
+                                webmPath,
+                                1920,
+                                1080,
+                                MimeType: "video/webm",
+                                PosterFilePath: null)
+                        ],
+                        "/videos/out.mp4",
+                        60.0,
+                        "/videos/proxy.mp4",
+                        DateTime.UtcNow)
+                }
+            };
+
+            var mediaService = new MediaService(
+                db,
+                new FakeImageEngineClient(minimalPng),
+                new FileStorageProvider(Path.Combine(tempDir, "uploads")));
+            var orchestration = new FakeFeedOrchestrationService(db);
+            var handler = new VideoStudioWorkflowSourceHandler(
+                db,
+                client,
+                orchestration,
+                NullLogger<VideoStudioWorkflowSourceHandler>.Instance,
+                mediaService);
+
+            var processed = await handler.ProcessVideoProjectAsync(wf, wfSource, videoProjectId, CancellationToken.None);
+
+            Assert.True(processed);
+            var attached = await db.MediaAssets.ToListAsync();
+            Assert.Single(attached);
+            Assert.Equal("image/png", attached[0].MimeType);
+            Assert.Equal($"{assetId:D}.png", attached[0].FileName);
+            Assert.Equal("Lower Third", attached[0].AltText);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
     }
 }

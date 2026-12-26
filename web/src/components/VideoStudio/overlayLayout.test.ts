@@ -64,6 +64,11 @@ describe("overlayLayout", () => {
       expect(fullscreen.kind).toBe("backdrop");
       expect(fullscreen.containerStyle?.inset).toBe(0);
       expect(fullscreen.imageStyle.objectFit).toBe("contain");
+
+      const transparent = getOverlayRenderSpec("fullscreen_transparent", aspect);
+      expect(transparent.kind).toBe("anchored");
+      expect(transparent.imageStyle.inset).toBe(0);
+      expect(transparent.imageStyle.objectFit).toBe("contain");
     }
   });
 

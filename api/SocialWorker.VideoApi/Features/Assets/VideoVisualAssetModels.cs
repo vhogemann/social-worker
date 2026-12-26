@@ -1,3 +1,4 @@
+using System.Text.Json;
 using SocialWorker.VideoApi.Data.Entities;
 using SocialWorker.VideoApi.Features.Agent;
 using SocialWorker.VideoApi.Features.Projects;
@@ -102,6 +103,16 @@ public sealed record RenderVideoLinkCardRequest(
     string Layout = "large",
     string Theme = "dark",
     string? Title = null,
+    Guid? VersionId = null);
+
+public sealed record RenderVideoMotionGraphicRequest(
+    string PresetId,
+    Dictionary<string, JsonElement>? Props = null,
+    string? Title = null,
+    double? DurationSeconds = null,
+    string Theme = "dark",
+    string? AccentColor = null,
+    string? AspectRatio = null,
     Guid? VersionId = null);
 
 public sealed record VideoAssetInspectionResult(

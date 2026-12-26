@@ -177,6 +177,7 @@ services:
       VideoStudio__TranscriberBaseUrl: http://transcriber:8000
       VideoStudio__InternalServiceKey: ${VideoStudio__InternalServiceKey:-}
       ImageEngine__BaseUrl: http://image-engine:8000
+      MotionEngine__BaseUrl: http://motion-engine:8000
       Search__Provider: ${Search__Provider:-SearXng}
       Search__BraveApiKey: ${Search__BraveApiKey:-}
       Search__SearXngBaseUrl: http://searxng:8080
@@ -196,6 +197,8 @@ services:
         condition: service_started
       image-engine:
         condition: service_started
+      motion-engine:
+        condition: service_started
     restart: unless-stopped
 
   image-engine:
@@ -204,6 +207,20 @@ services:
       dockerfile: Dockerfile
     ports:
       - "8103:8000"
+    restart: unless-stopped
+
+  motion-engine:
+    build:
+      context: ./motion-engine
+      dockerfile: Dockerfile
+    ports:
+      - "8106:8000"
+    shm_size: "1gb"
+    environment:
+      VIDEOS_DIR: /videos
+      MAX_CONCURRENT_RENDERS: ${MOTION_ENGINE__MaxConcurrentRenders:-1}
+    volumes:
+      - ./videos:/videos
     restart: unless-stopped
 
   e2e:
@@ -245,6 +262,19 @@ services:
     volumes:
       - ./image-engine:/app
       - image-engine-test-node-modules:/app/node_modules
+    profiles:
+      - tooling
+
+  motion-engine-test:
+    image: node:22-bookworm-slim
+    working_dir: /app
+    environment:
+      PUPPETEER_SKIP_DOWNLOAD: "true"
+    entrypoint: ["sh", "-c", "if [ $$# -eq 1 ]; then eval \"$$1\"; else exec \"$$@\"; fi", "--"]
+    command: ["if [ ! -d /app/node_modules/vitest ]; then npm install --no-audit --no-fund; fi && npm run build && npm test"]
+    volumes:
+      - ./motion-engine:/app
+      - motion-engine-test-node-modules:/app/node_modules
     profiles:
       - tooling
 
@@ -290,6 +320,7 @@ volumes:
   nuget-tooling-cache:
   web-test-node-modules:
   image-engine-test-node-modules:
+  motion-engine-test-node-modules:
 
 networks:
   default:

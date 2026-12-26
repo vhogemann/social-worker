@@ -12,7 +12,8 @@ public sealed record CreateVideoProjectRequest(
     VideoFramingMode FramingMode = VideoFramingMode.Crop,
     int TargetDurationSeconds = 600,
     string? Language = null,
-    List<string>? Tags = null);
+    List<string>? Tags = null,
+    string? Description = null);
 
 public sealed record UpdateVideoProjectRequest(
     string? Title = null,
@@ -21,7 +22,8 @@ public sealed record UpdateVideoProjectRequest(
     VideoFramingMode? FramingMode = null,
     int? TargetDurationSeconds = null,
     string? Language = null,
-    List<string>? Tags = null);
+    List<string>? Tags = null,
+    string? Description = null);
 
 public sealed record UpdateEdlRequest(
     VideoEdl Edl,
@@ -71,7 +73,8 @@ public sealed record VideoProjectSummaryDto(
     DateTime? CompletedAt,
     int VersionCount = 1,
     int RenderedVersionCount = 0,
-    bool HasActiveRender = false)
+    bool HasActiveRender = false,
+    string? Description = null)
 {
     public VideoProjectSummaryDto(VideoProject project)
         : this(
@@ -104,7 +107,8 @@ public sealed record VideoProjectSummaryDto(
                 : (!string.IsNullOrWhiteSpace(project.OutputVideoPath) && project.Status == VideoProjectStatus.Rendered ? 1 : 0),
             project.Versions.Count > 0
                 ? project.Versions.Any(v => v.Status == VideoVersionStatus.Rendering)
-                : project.Status == VideoProjectStatus.Rendering)
+                : project.Status == VideoProjectStatus.Rendering,
+            project.Description)
     {
     }
 }
@@ -117,7 +121,10 @@ public sealed record VideoVisualAssetDto(
     string SignedUrl,
     int Width,
     int Height,
-    DateTime CreatedAt)
+    DateTime CreatedAt,
+    string MimeType = "image/png",
+    double? DurationSeconds = null,
+    string? PosterSignedUrl = null)
 {
     public VideoVisualAssetDto(VideoVisualAsset asset, ISignedMediaUrlService urlService)
         : this(
@@ -127,7 +134,12 @@ public sealed record VideoVisualAssetDto(
             urlService.BuildSignedAssetUrl(asset.ProjectId, asset.Id),
             asset.Width,
             asset.Height,
-            asset.CreatedAt)
+            asset.CreatedAt,
+            asset.MimeType,
+            asset.DurationSeconds,
+            !string.IsNullOrWhiteSpace(asset.PosterFilePath)
+                ? urlService.BuildSignedAssetPosterUrl(asset.ProjectId, asset.Id)
+                : null)
     {
     }
 }
@@ -197,7 +209,9 @@ public sealed record VideoPackageAssetDto(
     string Title,
     string FilePath,
     int Width,
-    int Height);
+    int Height,
+    string MimeType = "image/png",
+    string? PosterFilePath = null);
 
 public sealed record VideoPackageDto(
     Guid ProjectId,
@@ -220,7 +234,8 @@ public sealed record VideoPackageDto(
     VideoAspectRatio AspectRatio = VideoAspectRatio.Landscape16x9,
     [property: JsonConverter(typeof(JsonStringEnumConverter))]
     VideoVersionKind VersionKind = VideoVersionKind.Main,
-    bool IsPrimary = true);
+    bool IsPrimary = true,
+    string? Description = null);
 
 public sealed record InternalRenderedProjectItemDto(
     Guid ProjectId,
@@ -236,7 +251,8 @@ public sealed record InternalRenderedProjectItemDto(
     VideoAspectRatio AspectRatio = VideoAspectRatio.Landscape16x9,
     [property: JsonConverter(typeof(JsonStringEnumConverter))]
     VideoVersionKind VersionKind = VideoVersionKind.Main,
-    bool IsPrimary = true);
+    bool IsPrimary = true,
+    string? Description = null);
 
 public sealed record VideoOperationResult<T>
 {

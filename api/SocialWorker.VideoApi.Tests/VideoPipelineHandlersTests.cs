@@ -7,6 +7,7 @@ using SocialWorker.VideoApi.Data.Entities;
 using SocialWorker.VideoApi.Features.Edl.Models;
 using SocialWorker.VideoApi.Features.Edl.Services;
 using SocialWorker.VideoApi.Features.MediaPipeline;
+using SocialWorker.VideoApi.Features.Metadata;
 using SocialWorker.VideoApi.Features.Projects;
 using SocialWorker.VideoApi.Infrastructure;
 
@@ -691,6 +692,143 @@ public class VideoPipelineHandlersTests
         Assert.Contains("Captions make videos clear.", srtContent);
     }
 
+    [Theory]
+    [InlineData("Untitled Video", "Auto-Generated Episode Title")]
+    [InlineData("Custom User Title", "Custom User Title")]
+    public async Task VideoIngestTaskHandler_AutoGeneratesTitleWhenPlaceholderAndAlwaysGeneratesDescription(
+        string initialTitle,
+        string expectedTitle)
+    {
+        await using var testDb = await SqliteTestDb.CreateAsync();
+        using var workspace = new TempVideoWorkspace();
+        var options = Options.Create(new VideoStudioOptions
+        {
+            VideosRootPath = workspace.VideosRoot,
+            TranscriptsRootPath = workspace.TranscriptsRoot
+        });
+
+        var project = VideoProject.Create(Guid.NewGuid(), initialTitle);
+        project.MarkRawUploaded($"projects/{project.Id:D}/raw.mp4");
+        testDb.Db.VideoProjects.Add(project);
+        await testDb.Db.SaveChangesAsync();
+
+        var transcriptRel = $"projects/{project.Id:D}/transcript.json";
+        var transcriptFull = Path.Combine(workspace.TranscriptsRoot, "projects", project.Id.ToString("D"), "transcript.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(transcriptFull)!);
+        await File.WriteAllTextAsync(transcriptFull, JsonSerializer.Serialize(new TranscriptDocumentDto(
+            transcriptRel,
+            "en",
+            15.0,
+            "Today we benchmark local LLMs.",
+            [new TranscriptSegmentDto(0, 0.2, 8.0, "Today we benchmark local LLMs.", [])])));
+
+        var fakeEngine = new FakeVideoEngineClient
+        {
+            AnalyzeResponse = new VideoEngineAnalyzeResponse(
+                new VideoEngineProbeResponse(15.0, 1920, 1080, 30.0, 0, true, "h264", 4_000_000),
+                $"projects/{project.Id:D}/audio.wav",
+                $"projects/{project.Id:D}/proxy.mp4",
+                [],
+                [])
+        };
+        var fakeTranscriber = new FakeTranscriberClient
+        {
+            Response = new TranscriberFileResponse("success", transcriptRel, 15.0, "en", null)
+        };
+        var fakeGenerator = new FakeMetadataGenerator
+        {
+            Result = new GeneratedVideoMetadata("Auto-Generated Episode Title", "Summary of local LLM benchmarks.\n\n- Key benchmark results")
+        };
+
+        var handler = new VideoIngestTaskHandler(
+            testDb.Db,
+            fakeEngine,
+            fakeTranscriber,
+            new VideoBaselineEdlBuilder(options),
+            new VideoEdlValidator(),
+            options,
+            NullLogger<VideoIngestTaskHandler>.Instance,
+            fakeGenerator);
+
+        var result = await handler.ExecuteAsync(new VideoIngestTaskPayload(project.Id), new FakeTaskExecutionContext(), CancellationToken.None);
+
+        Assert.Equal(TaskOutcome.Success, result.Outcome);
+        Assert.Equal(1, fakeGenerator.CallCount);
+
+        var reloaded = await testDb.Db.VideoProjects
+            .Include(p => p.Versions)
+            .FirstAsync(p => p.Id == project.Id);
+
+        Assert.Equal(expectedTitle, reloaded.Title);
+        Assert.Equal("Summary of local LLM benchmarks.\n\n- Key benchmark results", reloaded.Description);
+        var primary = Assert.Single(reloaded.Versions, v => v.IsPrimary);
+        Assert.Equal("Main Edit", primary.Title);
+        Assert.Equal(reloaded.Description, primary.Description);
+    }
+
+    [Fact]
+    public async Task VideoIngestTaskHandler_DoesNotFailIngest_WhenMetadataGeneratorThrows()
+    {
+        await using var testDb = await SqliteTestDb.CreateAsync();
+        using var workspace = new TempVideoWorkspace();
+        var options = Options.Create(new VideoStudioOptions
+        {
+            VideosRootPath = workspace.VideosRoot,
+            TranscriptsRootPath = workspace.TranscriptsRoot
+        });
+
+        var project = VideoProject.Create(Guid.NewGuid(), "");
+        project.MarkRawUploaded($"projects/{project.Id:D}/raw.mp4");
+        testDb.Db.VideoProjects.Add(project);
+        await testDb.Db.SaveChangesAsync();
+
+        var transcriptRel = $"projects/{project.Id:D}/transcript.json";
+        var transcriptFull = Path.Combine(workspace.TranscriptsRoot, "projects", project.Id.ToString("D"), "transcript.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(transcriptFull)!);
+        await File.WriteAllTextAsync(transcriptFull, JsonSerializer.Serialize(new TranscriptDocumentDto(
+            transcriptRel,
+            "en",
+            10.0,
+            "Quick update.",
+            [new TranscriptSegmentDto(0, 0.0, 4.0, "Quick update.", [])])));
+
+        var fakeEngine = new FakeVideoEngineClient
+        {
+            AnalyzeResponse = new VideoEngineAnalyzeResponse(
+                new VideoEngineProbeResponse(10.0, 1920, 1080, 30.0, 0, true, "h264", 4_000_000),
+                $"projects/{project.Id:D}/audio.wav",
+                $"projects/{project.Id:D}/proxy.mp4",
+                [],
+                [])
+        };
+        var fakeTranscriber = new FakeTranscriberClient
+        {
+            Response = new TranscriberFileResponse("success", transcriptRel, 10.0, "en", null)
+        };
+        var failingGenerator = new FakeMetadataGenerator
+        {
+            ExceptionToThrow = new InvalidOperationException("LLM provider unreachable")
+        };
+
+        var handler = new VideoIngestTaskHandler(
+            testDb.Db,
+            fakeEngine,
+            fakeTranscriber,
+            new VideoBaselineEdlBuilder(options),
+            new VideoEdlValidator(),
+            options,
+            NullLogger<VideoIngestTaskHandler>.Instance,
+            failingGenerator);
+
+        var result = await handler.ExecuteAsync(new VideoIngestTaskPayload(project.Id), new FakeTaskExecutionContext(), CancellationToken.None);
+
+        Assert.Equal(TaskOutcome.Success, result.Outcome);
+        var reloaded = await testDb.Db.VideoProjects.FirstAsync(p => p.Id == project.Id);
+        Assert.Equal(VideoProjectStatus.ReadyForReview, reloaded.Status);
+        Assert.Equal(VideoProject.DefaultUntitledTitle, reloaded.Title);
+        Assert.Null(reloaded.Description);
+    }
+
     private sealed class FakeVideoEngineClient : IVideoEngineClient
     {
         public VideoEngineAnalyzeResponse? AnalyzeResponse { get; init; }
@@ -721,5 +859,23 @@ public class VideoPipelineHandlersTests
 
         public Task<TranscriberFileResponse> TranscribeFileAsync(TranscriberFileRequest request, CancellationToken ct = default)
             => Task.FromResult(Response!);
+    }
+
+    private sealed class FakeMetadataGenerator : IVideoMetadataGenerator
+    {
+        public GeneratedVideoMetadata? Result { get; init; }
+        public Exception? ExceptionToThrow { get; init; }
+        public int CallCount { get; private set; }
+
+        public Task<GeneratedVideoMetadata?> GenerateAsync(VideoMetadataGenerationContext context, CancellationToken ct = default)
+        {
+            CallCount++;
+            if (ExceptionToThrow is not null)
+            {
+                throw ExceptionToThrow;
+            }
+
+            return Task.FromResult(Result);
+        }
     }
 }
