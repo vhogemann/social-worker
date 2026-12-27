@@ -3,36 +3,18 @@ import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import Card from "@mui/material/Card";
-import CardContent from "@mui/material/CardContent";
-import Chip from "@mui/material/Chip";
 import CircularProgress from "@mui/material/CircularProgress";
 import IconButton from "@mui/material/IconButton";
-import LinearProgress from "@mui/material/LinearProgress";
 import Stack from "@mui/material/Stack";
 import Tab from "@mui/material/Tab";
 import Tabs from "@mui/material/Tabs";
-import TextField from "@mui/material/TextField";
+import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
-import AddOutlinedIcon from "@mui/icons-material/AddOutlined";
-import AddPhotoAlternateOutlinedIcon from "@mui/icons-material/AddPhotoAlternateOutlined";
-import ArrowBackOutlinedIcon from "@mui/icons-material/ArrowBackOutlined";
-import AutoAwesomeOutlinedIcon from "@mui/icons-material/AutoAwesomeOutlined";
-import CheckIcon from "@mui/icons-material/Check";
-import CloseIcon from "@mui/icons-material/Close";
-import ContentCutOutlinedIcon from "@mui/icons-material/ContentCutOutlined";
-import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
-import DownloadOutlinedIcon from "@mui/icons-material/DownloadOutlined";
-import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
-import LinkOutlinedIcon from "@mui/icons-material/LinkOutlined";
-import MovieFilterOutlinedIcon from "@mui/icons-material/MovieFilterOutlined";
-import QueuePlayNextOutlinedIcon from "@mui/icons-material/QueuePlayNextOutlined";
-import ReplayOutlinedIcon from "@mui/icons-material/ReplayOutlined";
-import RestoreOutlinedIcon from "@mui/icons-material/RestoreOutlined";
-import SendRoundedIcon from "@mui/icons-material/SendRounded";
-import TuneOutlinedIcon from "@mui/icons-material/TuneOutlined";
+import { useTheme } from "@mui/material/styles";
+import useMediaQuery from "@mui/material/useMediaQuery";
+import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
+import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import UploadFileOutlinedIcon from "@mui/icons-material/UploadFileOutlined";
-import VideocamOutlinedIcon from "@mui/icons-material/VideocamOutlined";
 import {
   answerVersionQuestions,
   answerVideoQuestions,
@@ -67,29 +49,40 @@ import {
   type VideoAgentMessage,
   type VideoAgentQuestionAnswer,
   type VideoAgentQuestionBatch,
-  type VideoEdl,
   type VideoProjectDetailDto,
   type VideoVersionSummaryDto,
   type VideoVisualAssetDto,
 } from "../../api/videos";
 import { AddLinkCardDialog } from "./AddLinkCardDialog";
 import { AddMotionGraphicDialog } from "./AddMotionGraphicDialog";
-import { AgentQuestionCards } from "./AgentQuestionCards";
 import { CaptionsPanel } from "./CaptionsPanel";
 import { CreateVersionDialog } from "./CreateVersionDialog";
 import { EdlPreviewPlayer } from "./EdlPreviewPlayer";
 import { EdlTimeline } from "./EdlTimeline";
 import { ProjectSettingsDialog, type ProjectSettingsSavePayload } from "./ProjectSettingsDialog";
+import { StudioAiChatPane } from "./StudioAiChatPane";
+import { StudioClipsDrawer } from "./StudioClipsDrawer";
+import { StudioHistoryDrawer } from "./StudioHistoryDrawer";
+import { StudioLeftRail } from "./StudioLeftRail";
+import { StudioResizeHandle } from "./StudioResizeHandle";
+import { StudioTopBar } from "./StudioTopBar";
+import { StudioVisualsDrawer } from "./StudioVisualsDrawer";
+import { TimelineInspector, type TimelineSelection } from "./TimelineInspector";
 import { TranscriptPanel } from "./TranscriptPanel";
-import { VersionsPanel } from "./VersionsPanel";
 import { VideoMetadataPanel } from "./VideoMetadataPanel";
 import {
   addOverlayToEdl,
-  formatTimecode,
+  buildTimelineSegments,
   mapSourceToTimeline,
   mapTimelineToSource,
+  removeOverlayFromEdl,
+  removeSegmentFromEdl,
+  removeTextOverlayFromEdl,
+  splitSegmentAtTimelineTime,
 } from "./edlTimelineMath";
 import { uploadVideoResumable, type UploadProgressInfo } from "./ResumableVideoUploader";
+import { useEdlHistory } from "./useEdlHistory";
+import { useStudioLayout } from "./useStudioLayout";
 
 const STARTER_CHAT_PROMPTS = [
   "Tighten pacing to target duration",
@@ -106,16 +99,32 @@ const SHORT_STARTER_CHAT_PROMPTS = [
 const GENERATE_SHORTS_PROMPT =
   "Analyze this edit and transcript, and pitch 3 to 5 strong self-contained 25-55s vertical 9:16 Short ideas (hook, topic, and timestamp range) using ask_user_questions so I can pick which ones to spin off as new versions.";
 
+function isTypingOrDialogTarget(target: EventTarget | null): boolean {
+  const el = (target as HTMLElement | null) ?? (document.activeElement as HTMLElement | null);
+  if (!el) return false;
+  const tag = el.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable) {
+    return true;
+  }
+  return Boolean(el.closest?.('[role="dialog"]'));
+}
+
 export const VideoStudioPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const theme = useTheme();
+  const isCompactViewport = useMediaQuery(theme.breakpoints.down("md"));
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedVersionId = searchParams.get("version");
+
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const addClipFileInputRef = useRef<HTMLInputElement>(null);
   const addClipCameraInputRef = useRef<HTMLInputElement>(null);
   const visualImageInputRef = useRef<HTMLInputElement>(null);
   const edlDirtyRef = useRef(false);
+
+  const layout = useStudioLayout();
+  const edlHistory = useEdlHistory(null);
 
   const [detail, setDetail] = useState<VideoProjectDetailDto | null>(null);
   const [messages, setMessages] = useState<VideoAgentMessage[]>([]);
@@ -123,9 +132,10 @@ export const VideoStudioPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState(0);
-  const [draftEdl, setDraftEdl] = useState<VideoEdl | null>(null);
-  const [edlDirty, setEdlDirty] = useState(false);
+  const [rightTab, setRightTab] = useState<"ai" | "inspector">("ai");
+  const [selection, setSelection] = useState<TimelineSelection>(null);
+  const [reorderWarning, setReorderWarning] = useState(false);
+
   const [currentTimelineTime, setCurrentTimelineTime] = useState(0);
   const [chatInput, setChatInput] = useState("");
   const [streamingText, setStreamingText] = useState("");
@@ -154,8 +164,29 @@ export const VideoStudioPage: React.FC = () => {
   const [seekTimeline, setSeekTimeline] = useState<{ time: number; seq: number } | null>(null);
 
   useEffect(() => {
-    edlDirtyRef.current = edlDirty;
-  }, [edlDirty]);
+    edlDirtyRef.current = edlHistory.dirty;
+  }, [edlHistory.dirty]);
+
+  useEffect(() => {
+    if (!edlHistory.dirty) {
+      setReorderWarning(false);
+    }
+  }, [edlHistory.dirty]);
+
+  const handleSelectionChange = useCallback(
+    (next: TimelineSelection) => {
+      setSelection((prev) => {
+        if (next && (!prev || prev.kind !== next.kind || prev.id !== next.id)) {
+          setRightTab("inspector");
+          layout.setRightOpen(true);
+        } else if (!next && prev) {
+          setRightTab("ai");
+        }
+        return next;
+      });
+    },
+    [layout]
+  );
 
   const versions = useMemo(() => detail?.versions ?? [], [detail?.versions]);
   const activeVersion = useMemo(() => {
@@ -165,35 +196,39 @@ export const VideoStudioPage: React.FC = () => {
   }, [versions, detail?.activeVersionId, requestedVersionId]);
   const isSecondaryVersion = Boolean(activeVersion && !activeVersion.isPrimary);
 
-  const loadAll = useCallback(async (opts?: { preserveDirtyEdl?: boolean; versionId?: string | null }) => {
-    if (!id) return;
-    const targetVersionId = opts?.versionId !== undefined ? opts.versionId : requestedVersionId;
-    try {
-      const projectData = targetVersionId
-        ? await getVideoProject(id, targetVersionId)
-        : await getVideoProject(id);
-      const resolvedVer = (projectData.versions ?? []).find(
-        (v) => v.id === (projectData.activeVersionId ?? targetVersionId)
-      );
-      const historyData =
-        resolvedVer && !resolvedVer.isPrimary
-          ? await getVersionChatHistory(id, resolvedVer.id)
-          : await getVideoChatHistory(id);
+  const resetEdlHistory = edlHistory.reset;
 
-      setDetail(projectData);
-      if (!(opts?.preserveDirtyEdl && edlDirtyRef.current)) {
-        setDraftEdl(projectData.currentEdl ?? null);
-        setEdlDirty(false);
+  const loadAll = useCallback(
+    async (opts?: { preserveDirtyEdl?: boolean; versionId?: string | null }) => {
+      if (!id) return;
+      const targetVersionId = opts?.versionId !== undefined ? opts.versionId : requestedVersionId;
+      try {
+        const projectData = targetVersionId
+          ? await getVideoProject(id, targetVersionId)
+          : await getVideoProject(id);
+        const resolvedVer = (projectData.versions ?? []).find(
+          (v) => v.id === (projectData.activeVersionId ?? targetVersionId)
+        );
+        const historyData =
+          resolvedVer && !resolvedVer.isPrimary
+            ? await getVersionChatHistory(id, resolvedVer.id)
+            : await getVideoChatHistory(id);
+
+        setDetail(projectData);
+        if (!(opts?.preserveDirtyEdl && edlDirtyRef.current)) {
+          resetEdlHistory(projectData.currentEdl ?? null);
+        }
+        setMessages(historyData.messages);
+        setQuestionBatches(historyData.questionBatches);
+        setError(null);
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : "Failed to load Video Studio.");
+      } finally {
+        setLoading(false);
       }
-      setMessages(historyData.messages);
-      setQuestionBatches(historyData.questionBatches);
-      setError(null);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Failed to load Video Studio.");
-    } finally {
-      setLoading(false);
-    }
-  }, [id, requestedVersionId]);
+    },
+    [id, requestedVersionId, resetEdlHistory]
+  );
 
   useEffect(() => {
     void loadAll();
@@ -215,6 +250,8 @@ export const VideoStudioPage: React.FC = () => {
     }, 3000);
     return () => clearInterval(timer);
   }, [detail, loadAll]);
+
+  const effectiveEdl = edlHistory.edl ?? detail?.currentEdl ?? null;
 
   const runStreamTurn = async (fn: (cb: {
     onTextDelta: (d: string) => void;
@@ -252,6 +289,8 @@ export const VideoStudioPage: React.FC = () => {
       ...prev,
       { id: `local_${Date.now()}`, role: "user", content: trimmed, createdAt: new Date().toISOString() },
     ]);
+    setRightTab("ai");
+    layout.setRightOpen(true);
 
     if (isSecondaryVersion && activeVersion) {
       await runStreamTurn((cb) => streamVersionChat(id, activeVersion.id, trimmed, cb));
@@ -281,35 +320,116 @@ export const VideoStudioPage: React.FC = () => {
   };
 
   const handleSaveTimelineEdl = useCallback(async () => {
-    if (!id || !draftEdl) return;
+    if (!id || !edlHistory.edl) return;
     setSavingEdl(true);
     try {
       if (isSecondaryVersion && activeVersion) {
-        await updateVersionEdl(id, activeVersion.id, draftEdl, "Manual timeline edit");
+        await updateVersionEdl(id, activeVersion.id, edlHistory.edl, "Manual timeline edit");
       } else {
-        await updateVideoEdl(id, draftEdl, "Manual timeline edit");
+        await updateVideoEdl(id, edlHistory.edl, "Manual timeline edit");
       }
-      setEdlDirty(false);
+      resetEdlHistory(edlHistory.edl);
       await loadAll();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to save EDL.");
     } finally {
       setSavingEdl(false);
     }
-  }, [id, draftEdl, isSecondaryVersion, activeVersion, loadAll]);
+  }, [id, edlHistory.edl, isSecondaryVersion, activeVersion, resetEdlHistory, loadAll]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
-        if (!edlDirty || savingEdl || !draftEdl) return;
+      const lower = e.key.toLowerCase();
+      const mod = e.ctrlKey || e.metaKey;
+
+      if (mod && lower === "s") {
+        if (!edlHistory.dirty || savingEdl || !edlHistory.edl) return;
         e.preventDefault();
         void handleSaveTimelineEdl();
+        return;
+      }
+
+      if (isTypingOrDialogTarget(e.target)) return;
+
+      if (mod && lower === "z" && !e.shiftKey) {
+        if (!edlHistory.canUndo || savingEdl) return;
+        e.preventDefault();
+        edlHistory.undo();
+        return;
+      }
+
+      if ((mod && lower === "z" && e.shiftKey) || (mod && lower === "y")) {
+        if (!edlHistory.canRedo || savingEdl) return;
+        e.preventDefault();
+        edlHistory.redo();
+        return;
+      }
+
+      if (e.key === "Escape") {
+        if (selection) {
+          e.preventDefault();
+          handleSelectionChange(null);
+        }
+        return;
+      }
+
+      if (mod || e.altKey || !effectiveEdl || savingEdl) return;
+
+      if (lower === "s") {
+        const blocks = buildTimelineSegments(effectiveEdl);
+        const selectedMatch =
+          selection?.kind === "segment"
+            ? blocks.find((b) => b.segment.id === selection.id)
+            : null;
+        const targetBlock =
+          selectedMatch &&
+          currentTimelineTime > selectedMatch.timelineStart + 0.1 &&
+          currentTimelineTime < selectedMatch.timelineEnd - 0.1
+            ? selectedMatch
+            : blocks.find(
+                (b) =>
+                  currentTimelineTime > b.timelineStart + 0.1 &&
+                  currentTimelineTime < b.timelineEnd - 0.1
+              );
+        if (!targetBlock) return;
+        const splitResult = splitSegmentAtTimelineTime(
+          effectiveEdl,
+          targetBlock.segment.id,
+          currentTimelineTime
+        );
+        if (!splitResult) return;
+        e.preventDefault();
+        edlHistory.applyChange(splitResult.edl);
+        handleSelectionChange({ kind: "segment", id: splitResult.rightId });
+        return;
+      }
+
+      if ((e.key === "Delete" || e.key === "Backspace") && selection) {
+        e.preventDefault();
+        if (selection.kind === "overlay") {
+          edlHistory.applyChange(removeOverlayFromEdl(effectiveEdl, selection.id));
+          handleSelectionChange(null);
+        } else if (selection.kind === "text") {
+          edlHistory.applyChange(removeTextOverlayFromEdl(effectiveEdl, selection.id));
+          handleSelectionChange(null);
+        } else if (selection.kind === "segment" && effectiveEdl.segments.length > 1) {
+          edlHistory.applyChange(removeSegmentFromEdl(effectiveEdl, selection.id));
+          handleSelectionChange(null);
+        }
       }
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [edlDirty, savingEdl, draftEdl, handleSaveTimelineEdl]);
+  }, [
+    edlHistory,
+    savingEdl,
+    effectiveEdl,
+    selection,
+    currentTimelineTime,
+    handleSaveTimelineEdl,
+    handleSelectionChange,
+  ]);
 
   const handleTimelineTimeChange = useCallback((time: number) => {
     setCurrentTimelineTime(time);
@@ -355,13 +475,13 @@ export const VideoStudioPage: React.FC = () => {
     setRenderingTrigger(true);
     setError(null);
     try {
-      if (edlDirty && draftEdl) {
+      if (edlHistory.dirty && edlHistory.edl) {
         if (isSecondaryVersion && activeVersion) {
-          await updateVersionEdl(id, activeVersion.id, draftEdl, "Auto-saved before render");
+          await updateVersionEdl(id, activeVersion.id, edlHistory.edl, "Auto-saved before render");
         } else {
-          await updateVideoEdl(id, draftEdl, "Auto-saved before render");
+          await updateVideoEdl(id, edlHistory.edl, "Auto-saved before render");
         }
-        setEdlDirty(false);
+        resetEdlHistory(edlHistory.edl);
       }
       if (isSecondaryVersion && activeVersion) {
         await triggerVersionRender(id, activeVersion.id);
@@ -381,13 +501,13 @@ export const VideoStudioPage: React.FC = () => {
     setRenderingTrigger(true);
     setError(null);
     try {
-      if (activeVersion?.id === versionId && edlDirty && draftEdl) {
+      if (activeVersion?.id === versionId && edlHistory.dirty && edlHistory.edl) {
         if (isSecondaryVersion) {
-          await updateVersionEdl(id, versionId, draftEdl, "Auto-saved before render");
+          await updateVersionEdl(id, versionId, edlHistory.edl, "Auto-saved before render");
         } else {
-          await updateVideoEdl(id, draftEdl, "Auto-saved before render");
+          await updateVideoEdl(id, edlHistory.edl, "Auto-saved before render");
         }
-        setEdlDirty(false);
+        resetEdlHistory(edlHistory.edl);
       }
       await triggerVersionRender(id, versionId);
       await loadAll();
@@ -403,13 +523,13 @@ export const VideoStudioPage: React.FC = () => {
     setBatchRendering(true);
     setError(null);
     try {
-      if (edlDirty && draftEdl) {
+      if (edlHistory.dirty && edlHistory.edl) {
         if (isSecondaryVersion && activeVersion) {
-          await updateVersionEdl(id, activeVersion.id, draftEdl, "Auto-saved before batch render");
+          await updateVersionEdl(id, activeVersion.id, edlHistory.edl, "Auto-saved before batch render");
         } else {
-          await updateVideoEdl(id, draftEdl, "Auto-saved before batch render");
+          await updateVideoEdl(id, edlHistory.edl, "Auto-saved before batch render");
         }
-        setEdlDirty(false);
+        resetEdlHistory(edlHistory.edl);
       }
       await triggerBatchVideoRender(id, { includeUpToDate: false });
       await loadAll();
@@ -422,11 +542,16 @@ export const VideoStudioPage: React.FC = () => {
 
   const handleSelectVersion = (targetVersionId: string) => {
     if (activeVersion?.id === targetVersionId) return;
-    if (edlDirty && !window.confirm("You have unsaved timeline changes on this version. Discard changes and switch version?")) {
+    if (
+      edlHistory.dirty &&
+      !window.confirm("You have unsaved timeline changes on this version. Discard changes and switch version?")
+    ) {
       return;
     }
 
-    setEdlDirty(false);
+    edlHistory.discard();
+    setSelection(null);
+    setRightTab("ai");
     setCurrentTimelineTime(0);
     const target = versions.find((v) => v.id === targetVersionId);
     if (target?.isPrimary) {
@@ -446,7 +571,8 @@ export const VideoStudioPage: React.FC = () => {
       const created = await createVideoVersion(id, req);
       setCreateVersionOpen(false);
       setCreateVersionSource(null);
-      setEdlDirty(false);
+      edlHistory.discard();
+      setSelection(null);
       setCurrentTimelineTime(0);
       setSearchParams({ version: created.id });
       await loadAll({ versionId: created.id });
@@ -492,23 +618,15 @@ export const VideoStudioPage: React.FC = () => {
         await updateVideoProject(id, payload.projectPatch);
       }
 
-      const edlBase = draftEdl ?? detail?.currentEdl ?? null;
+      const edlBase = effectiveEdl;
       if (edlBase && payload.edlPatch) {
+        const merged = { ...edlBase, ...payload.edlPatch };
         if (isSecondaryVersion && activeVersion) {
-          await updateVersionEdl(
-            id,
-            activeVersion.id,
-            { ...edlBase, ...payload.edlPatch },
-            "Updated version & output settings"
-          );
+          await updateVersionEdl(id, activeVersion.id, merged, "Updated version & output settings");
         } else {
-          await updateVideoEdl(
-            id,
-            { ...edlBase, ...payload.edlPatch },
-            "Updated project & output settings"
-          );
+          await updateVideoEdl(id, merged, "Updated project & output settings");
         }
-        setEdlDirty(false);
+        resetEdlHistory(merged);
       }
       setSettingsDialogOpen(false);
       await loadAll();
@@ -566,9 +684,10 @@ export const VideoStudioPage: React.FC = () => {
     setUploadingVisual(true);
     setError(null);
     try {
-      const asset = isSecondaryVersion && activeVersion
-        ? await uploadVideoVisualAsset(id, file, undefined, activeVersion.id)
-        : await uploadVideoVisualAsset(id, file);
+      const asset =
+        isSecondaryVersion && activeVersion
+          ? await uploadVideoVisualAsset(id, file, undefined, activeVersion.id)
+          : await uploadVideoVisualAsset(id, file);
       setDetail((prev) =>
         prev
           ? {
@@ -577,6 +696,7 @@ export const VideoStudioPage: React.FC = () => {
             }
           : prev
       );
+      layout.openLeftTab("visuals");
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to upload image asset.");
     } finally {
@@ -697,9 +817,25 @@ export const VideoStudioPage: React.FC = () => {
     }
   };
 
+  const handleDropVisualAsset = (assetId: string, timelineSeconds: number) => {
+    if (!effectiveEdl || !detail) return;
+    const asset = detail.visualAssets.find((a) => a.id === assetId);
+    if (!asset) return;
+    const { edl: nextEdl, added } = addOverlayToEdl(effectiveEdl, asset, timelineSeconds);
+    edlHistory.applyChange(nextEdl);
+    handleSelectionChange({ kind: "overlay", id: added.id });
+  };
+
+  const handlePlaceVisualAtPlayhead = (asset: VideoVisualAssetDto) => {
+    if (!effectiveEdl) return;
+    const { edl: nextEdl, added } = addOverlayToEdl(effectiveEdl, asset, currentTimelineTime);
+    edlHistory.applyChange(nextEdl);
+    handleSelectionChange({ kind: "overlay", id: added.id });
+  };
+
   if (loading) {
     return (
-      <Box sx={{ display: "flex", justifyContent: "center", py: 8 }}>
+      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100%", py: 8 }}>
         <CircularProgress />
       </Box>
     );
@@ -716,7 +852,6 @@ export const VideoStudioPage: React.FC = () => {
   const { project } = detail;
   const sourceClips = detail.sourceClips ?? [];
   const defaultClipId = sourceClips[0]?.id ?? null;
-  const effectiveEdl = draftEdl ?? detail.currentEdl ?? null;
   const currentSourceMapping = mapTimelineToSource(effectiveEdl, currentTimelineTime);
   const currentSourceTime = currentSourceMapping?.sourceTime ?? null;
   const currentClipId = currentSourceMapping?.clipId ?? defaultClipId;
@@ -738,6 +873,8 @@ export const VideoStudioPage: React.FC = () => {
   };
 
   const anyClipIngesting = sourceClips.some((c) => c.status === "Uploading" || c.status === "Ingesting");
+  const ingestingClipMessage = sourceClips.find((c) => c.status === "Ingesting")?.statusMessage;
+  const failedClipId = sourceClips.find((c) => c.status === "Failed")?.id ?? null;
   const activeAspectRatio = activeVersion?.aspectRatio ?? project.aspectRatio;
   const activeFramingMode = activeVersion?.framingMode ?? project.framingMode;
   const activeTargetDuration = activeVersion?.targetDurationSeconds ?? project.targetDurationSeconds;
@@ -752,7 +889,15 @@ export const VideoStudioPage: React.FC = () => {
     activeVersion && !activeVersion.isPrimary
       ? `${project.title} - ${activeVersion.title}`
       : project.title;
-
+  const canCreateVersions = Boolean(detail.currentEdl || versions.some((v) => v.currentEdlRevision > 0));
+  const canAddMedia =
+    !uploadingRaw && project.status !== "Uploading" && project.status !== "Rendering";
+  const canRebuildBaseline =
+    !savingEdl &&
+    Boolean(project.sourceDurationSeconds) &&
+    project.status !== "Uploading" &&
+    project.status !== "Ingesting" &&
+    !isActiveVersionRendering;
   const canRender =
     Boolean(detail.currentEdl) &&
     project.status !== "Uploading" &&
@@ -760,336 +905,342 @@ export const VideoStudioPage: React.FC = () => {
     !isActiveVersionRendering &&
     !renderingTrigger;
 
-  return (
-    <Box sx={{ maxWidth: 1360, mx: "auto", p: { xs: 2, md: 3 } }} data-testid="video-studio-page">
-      <Stack
-        direction={{ xs: "column", sm: "row" }}
-        justifyContent="space-between"
-        alignItems={{ xs: "stretch", sm: "center" }}
-        spacing={1.5}
-        sx={{ mb: 1.5 }}
-      >
-        <div>
-          <Button
-            startIcon={<ArrowBackOutlinedIcon />}
-            size="small"
-            onClick={() => navigate("/videos")}
-            sx={{ mb: 0.5 }}
-          >
-            Videos
-          </Button>
-          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-            <Typography variant="h5" sx={{ fontWeight: 700 }}>
-              {project.title}
-            </Typography>
-            <Chip label={activeStatusLabel} size="small" color="primary" />
-            <Chip
-              label={
-                activeAspectRatio === "Auto"
-                  ? "Auto"
-                  : activeAspectRatio === "Portrait9x16"
-                    ? "9:16"
-                    : "16:9"
-              }
-              size="small"
-              variant="outlined"
-            />
-            {activeVersion?.needsReRender && (
-              <Chip label="Needs re-render" size="small" color="warning" variant="outlined" />
-            )}
-          </Stack>
-        </div>
+  const emptyChatHint =
+    isSecondaryVersion && activeVersion
+      ? `Editing "${activeVersion.title}" (${activeAspectRatio === "Portrait9x16" ? "9:16" : "16:9"}, target ${activeTargetDuration}s).`
+      : `Ask the producer to trim to ${Math.round(activeTargetDuration / 60)} minutes, add charts, motion graphics, or inspect retake clusters.`;
 
-        <Stack direction="row" spacing={1.5} flexWrap="wrap">
-          <input
-            ref={addClipFileInputRef}
-            type="file"
-            accept="video/*"
-            multiple
-            className="hidden"
-            onChange={handleAddClips}
-            data-testid="add-clip-file-input"
+  const renderLeftDrawerContent = () => {
+    switch (layout.leftTab) {
+      case "transcript":
+        return (
+          <TranscriptPanel
+            edl={effectiveEdl}
+            sourceClips={sourceClips}
+            transcript={detail.transcript}
+            retakeClusters={detail.retakeClusters}
+            currentClipId={currentClipId}
+            currentSourceTime={currentSourceTime}
+            onSeekSource={handleSeekFromTranscript}
           />
-          <input
-            ref={addClipCameraInputRef}
-            type="file"
-            accept="video/*"
-            capture="user"
-            className="hidden"
-            onChange={handleAddClips}
-            data-testid="add-clip-camera-input"
+        );
+      case "visuals":
+        return (
+          <StudioVisualsDrawer
+            visualAssets={detail.visualAssets}
+            edl={effectiveEdl}
+            uploadingVisual={uploadingVisual}
+            busyAssetId={busyAssetId}
+            onTriggerUploadImage={() => visualImageInputRef.current?.click()}
+            onOpenLinkCardDialog={() => setLinkCardDialogOpen(true)}
+            onOpenMotionDialog={() => setMotionDialogOpen(true)}
+            onPlaceAtPlayhead={handlePlaceVisualAtPlayhead}
+            onSeekTimeline={triggerSeekTimeline}
+            onDeleteAsset={(assetId) => void handleDeleteVisualAsset(assetId)}
           />
-          <Button
-            variant="outlined"
-            startIcon={<AddOutlinedIcon />}
-            disabled={uploadingRaw || project.status === "Uploading" || project.status === "Rendering"}
-            onClick={() => addClipFileInputRef.current?.click()}
-            data-testid="add-clip-btn"
-          >
-            Add Clip
-          </Button>
-          <Button
-            variant="outlined"
-            startIcon={<VideocamOutlinedIcon />}
-            disabled={uploadingRaw || project.status === "Uploading" || project.status === "Rendering"}
-            onClick={() => addClipCameraInputRef.current?.click()}
-            data-testid="record-clip-btn"
-          >
-            Record Clip
-          </Button>
-          {detail.signedOutputUrl && (
-            <Button
-              variant="outlined"
-              startIcon={<DownloadOutlinedIcon />}
-              component="a"
-              href={detail.signedOutputUrl}
-              download={`${activeDownloadName}.mp4`}
-              data-testid="header-download-mp4-btn"
-            >
-              Download Final MP4
-            </Button>
-          )}
-          {detail.signedSubtitlesUrl && (
-            <Button
-              variant="outlined"
-              startIcon={<DownloadOutlinedIcon />}
-              component="a"
-              href={detail.signedSubtitlesUrl}
-              download={`${activeDownloadName}.srt`}
-              data-testid="header-download-srt-btn"
-            >
-              Download SRT
-            </Button>
-          )}
-          <Button
-            variant="outlined"
-            startIcon={<TuneOutlinedIcon />}
-            onClick={() => setSettingsDialogOpen(true)}
-            data-testid="open-project-settings-btn"
-          >
-            Settings
-          </Button>
-          <Button
-            variant="outlined"
-            startIcon={<ContentCutOutlinedIcon />}
-            disabled={
-              savingEdl ||
-              !project.sourceDurationSeconds ||
-              project.status === "Uploading" ||
-              project.status === "Ingesting" ||
-              isActiveVersionRendering
+        );
+      case "captions":
+        return (
+          <CaptionsPanel
+            edl={effectiveEdl}
+            sourceClips={sourceClips}
+            transcript={detail.transcript}
+            signedSubtitlesUrl={detail.signedSubtitlesUrl}
+            saving={savingEdl}
+            onChangeEdl={edlHistory.applyChange}
+            onSeekTimeline={triggerSeekTimeline}
+          />
+        );
+      case "clips":
+        return (
+          <StudioClipsDrawer
+            sourceClips={sourceClips}
+            edl={effectiveEdl}
+            defaultClipId={defaultClipId}
+            savingEdl={savingEdl}
+            canAddMedia={canAddMedia}
+            editingClipId={editingClipId}
+            editingClipTitle={editingClipTitle}
+            onStartEditClip={(clipId, title) => {
+              setEditingClipId(clipId);
+              setEditingClipTitle(title);
+            }}
+            onChangeEditingTitle={setEditingClipTitle}
+            onSaveClipTitle={(clipId) => void handleSaveClipTitle(clipId)}
+            onCancelEditClip={() => setEditingClipId(null)}
+            onRetryClipIngest={(clipId) => void handleRetryClipIngest(clipId)}
+            onDeleteClip={(clipId) => void handleDeleteClip(clipId)}
+            onSeekTimeline={triggerSeekTimeline}
+            onTriggerAddClip={() => addClipFileInputRef.current?.click()}
+            onTriggerRecordClip={() => addClipCameraInputRef.current?.click()}
+          />
+        );
+      case "details":
+        return (
+          <VideoMetadataPanel
+            compact
+            title={isSecondaryVersion && activeVersion ? activeVersion.title : project.title}
+            description={isSecondaryVersion && activeVersion ? activeVersion.description : project.description}
+            versionLabel={
+              isSecondaryVersion && activeVersion
+                ? `${activeVersion.kind} · ${activeVersion.title}`
+                : activeVersion?.title ?? "Main Edit"
             }
-            onClick={handleRebuildBaseline}
-            data-testid="rebuild-baseline-btn"
-          >
-            {savingEdl ? "Rebuilding..." : "Rebuild Rough Cut"}
-          </Button>
-          <Button
-            variant="contained"
-            startIcon={<MovieFilterOutlinedIcon />}
-            disabled={!canRender}
-            onClick={handleRender}
-            data-testid="render-final-video-btn"
-          >
-            {isActiveVersionRendering
-              ? `Rendering (${activeRenderPercent}%)`
-              : edlDirty
-                ? "Save & Render"
-                : "Render Final Video"}
-          </Button>
-        </Stack>
+            isIngesting={project.status === "Ingesting" || anyClipIngesting}
+            canGenerate={totalTranscriptLines > 0 && project.status !== "Uploading" && project.status !== "Ingesting"}
+            saving={savingMetadata}
+            regenerating={regeneratingMetadata}
+            onSave={handleSaveMetadata}
+            onRegenerate={handleRegenerateMetadata}
+          />
+        );
+      case "history":
+        return (
+          <StudioHistoryDrawer
+            projectTitle={project.title}
+            versions={versions}
+            activeVersionId={activeVersion?.id}
+            revisions={detail.revisions}
+            busy={savingEdl || renderingTrigger || batchRendering || creatingVersion}
+            onSelectVersion={handleSelectVersion}
+            onRenderVersion={(vid) => void handleRenderSpecificVersion(vid)}
+            onBatchRender={() => void handleBatchRender()}
+            onCreateVersion={(src) => {
+              setCreateVersionSource(src ?? activeVersion);
+              setCreateVersionOpen(true);
+            }}
+            onGenerateShortsWithAi={() => void sendChatMessage(GENERATE_SHORTS_PROMPT)}
+            onDeleteVersion={(vid) => void handleDeleteVersion(vid)}
+            onRestoreRevision={(rev) => void handleRestoreRevision(rev)}
+          />
+        );
+      default:
+        return null;
+    }
+  };
+
+  const rightPaneContent = (
+    <Box
+      data-testid="studio-right-pane"
+      sx={{
+        display: "flex",
+        flexDirection: "column",
+        height: "100%",
+        minHeight: 0,
+        bgcolor: "background.paper",
+        overflow: "hidden",
+      }}
+    >
+      <Stack
+        direction="row"
+        alignItems="center"
+        justifyContent="space-between"
+        sx={{ borderBottom: 1, borderColor: "divider", flexShrink: 0, pr: 0.5 }}
+      >
+        <Tabs
+          value={rightTab}
+          onChange={(_, v: "ai" | "inspector") => setRightTab(v)}
+          sx={{ minHeight: 40, flex: 1 }}
+        >
+          <Tab
+            value="ai"
+            label="AI Producer"
+            data-testid="studio-right-tab-ai"
+            sx={{ minHeight: 40, py: 0.75, fontSize: 12, textTransform: "none" }}
+          />
+          <Tab
+            value="inspector"
+            label={selection ? "Inspector •" : "Inspector"}
+            data-testid="studio-right-tab-inspector"
+            sx={{ minHeight: 40, py: 0.75, fontSize: 12, textTransform: "none" }}
+          />
+        </Tabs>
+        {!isCompactViewport && (
+          <Tooltip title="Collapse right pane">
+            <IconButton
+              size="small"
+              aria-label="Collapse right pane"
+              onClick={() => layout.setRightOpen(false)}
+              data-testid="studio-right-collapse-btn"
+            >
+              <ChevronRightIcon fontSize="small" />
+            </IconButton>
+          </Tooltip>
+        )}
       </Stack>
 
-      {Boolean(detail.currentEdl || versions.length > 0) && (
-        <Card variant="outlined" sx={{ mb: 2, borderRadius: 2.5 }} data-testid="version-switcher-bar">
-          <CardContent sx={{ py: 1.25, "&:last-child": { pb: 1.25 } }}>
-            <Stack
-              direction={{ xs: "column", md: "row" }}
-              justifyContent="space-between"
-              alignItems={{ xs: "stretch", md: "center" }}
-              spacing={1}
-            >
-              <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap>
-                <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, mr: 0.5 }}>
-                  Versions:
-                </Typography>
-                {versions.map((ver) => {
-                  const isActive = ver.id === activeVersion?.id;
-                  const ratioLabel = ver.aspectRatio === "Portrait9x16" ? "9:16" : "16:9";
-                  const suffix =
-                    ver.status === "Rendering"
-                      ? ` · ${ver.renderProgressPercent}%`
-                      : ver.needsReRender
-                        ? " · Stale"
-                        : ver.status === "Rendered"
-                          ? " · Ready"
-                          : "";
-                  return (
-                    <Chip
-                      key={ver.id}
-                      size="small"
-                      clickable
-                      label={`${ver.title} (${ratioLabel}${suffix})`}
-                      color={isActive ? "primary" : ver.status === "Rendered" && !ver.needsReRender ? "success" : "default"}
-                      variant={isActive ? "filled" : "outlined"}
-                      onClick={() => handleSelectVersion(ver.id)}
-                      data-testid={`version-chip-${ver.id}`}
-                    />
-                  );
-                })}
-              </Stack>
+      <Box sx={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
+        {rightTab === "ai" ? (
+          <StudioAiChatPane
+            messages={messages}
+            questionBatches={questionBatches}
+            streamingText={streamingText}
+            activeTools={activeTools}
+            sendingChat={sendingChat}
+            chatInput={chatInput}
+            emptyHint={emptyChatHint}
+            starterPrompts={starterPrompts}
+            onChatInputChange={setChatInput}
+            onSendChat={handleSendChat}
+            onSendPrompt={(prompt) => void sendChatMessage(prompt)}
+            onAnswerQuestions={handleAnswerQuestions}
+          />
+        ) : (
+          <Box className="studio-scroll" sx={{ height: "100%", overflowY: "auto", p: 1.5 }}>
+            <TimelineInspector
+              compact
+              edl={effectiveEdl}
+              selection={selection}
+              sourceClips={sourceClips}
+              visualAssets={detail.visualAssets}
+              sourceDurationSeconds={project.sourceDurationSeconds}
+              currentTime={currentTimelineTime}
+              saving={savingEdl}
+              reorderWarning={reorderWarning}
+              onDismissReorderWarning={() => setReorderWarning(false)}
+              onReorderAffectedOverlays={() => setReorderWarning(true)}
+              onSelect={handleSelectionChange}
+              onSeekTimeline={triggerSeekTimeline}
+              onChangeEdl={edlHistory.applyChange}
+            />
+          </Box>
+        )}
+      </Box>
+    </Box>
+  );
 
-              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  startIcon={<AddOutlinedIcon />}
-                  disabled={!detail.currentEdl && versions.every((v) => v.currentEdlRevision === 0)}
-                  onClick={() => {
-                    setCreateVersionSource(activeVersion);
-                    setCreateVersionOpen(true);
-                  }}
-                  data-testid="new-version-btn"
-                >
-                  New Version
-                </Button>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  startIcon={<AutoAwesomeOutlinedIcon />}
-                  disabled={sendingChat || (!detail.currentEdl && versions.every((v) => v.currentEdlRevision === 0))}
-                  onClick={() => void sendChatMessage(GENERATE_SHORTS_PROMPT)}
-                  data-testid="generate-shorts-ai-btn"
-                >
-                  Generate Shorts (AI)
-                </Button>
-                {versions.length > 1 && (
-                  <Button
-                    size="small"
-                    variant="contained"
-                    startIcon={<QueuePlayNextOutlinedIcon />}
-                    disabled={batchRendering || pendingBatchCount === 0}
-                    onClick={() => void handleBatchRender()}
-                    data-testid="render-all-versions-btn"
-                  >
-                    {batchRendering
-                      ? "Queueing..."
-                      : pendingBatchCount > 0
-                        ? `Render All (${pendingBatchCount})`
-                        : "All Rendered"}
-                  </Button>
-                )}
-              </Stack>
-            </Stack>
-          </CardContent>
-        </Card>
-      )}
+  return (
+    <Box
+      data-testid="video-studio-page"
+      sx={{
+        display: "flex",
+        flexDirection: "column",
+        height: "100%",
+        width: "100%",
+        minHeight: 0,
+        overflow: isCompactViewport ? "auto" : "hidden",
+        bgcolor: "background.default",
+      }}
+    >
+      <input
+        ref={addClipFileInputRef}
+        type="file"
+        accept="video/*"
+        multiple
+        className="hidden"
+        onChange={handleAddClips}
+        data-testid="add-clip-file-input"
+      />
+      <input
+        ref={addClipCameraInputRef}
+        type="file"
+        accept="video/*"
+        capture="user"
+        className="hidden"
+        onChange={handleAddClips}
+        data-testid="add-clip-camera-input"
+      />
+      <input
+        ref={visualImageInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/gif"
+        className="hidden"
+        onChange={handleUploadVisualImage}
+        data-testid="upload-visual-image-input"
+      />
+      <input
+        ref={uploadInputRef}
+        type="file"
+        accept="video/*"
+        className="hidden"
+        onChange={handleUploadRaw}
+      />
+
+      <StudioTopBar
+        project={project}
+        versions={versions}
+        activeVersion={activeVersion}
+        activeAspectRatio={activeAspectRatio}
+        activeStatusLabel={activeStatusLabel}
+        activeDownloadName={activeDownloadName}
+        signedOutputUrl={detail.signedOutputUrl}
+        signedSubtitlesUrl={detail.signedSubtitlesUrl}
+        edlDirty={edlHistory.dirty}
+        canRender={canRender}
+        canCreateVersions={canCreateVersions}
+        canRebuildBaseline={canRebuildBaseline}
+        uploadingRaw={uploadingRaw}
+        uploadingLabel={uploadingLabel}
+        uploadPercent={uploadProgress?.percent ?? null}
+        anyClipIngesting={anyClipIngesting}
+        ingestingClipMessage={ingestingClipMessage}
+        isActiveVersionRendering={isActiveVersionRendering}
+        activeRenderPercent={activeRenderPercent}
+        failedClipId={failedClipId}
+        savingEdl={savingEdl}
+        sendingChat={sendingChat}
+        batchRendering={batchRendering}
+        pendingBatchCount={pendingBatchCount}
+        rightOpen={layout.rightOpen}
+        onBack={() => navigate("/videos")}
+        onOpenDetails={() => layout.openLeftTab("details")}
+        onSelectVersion={handleSelectVersion}
+        onOpenNewVersion={() => {
+          setCreateVersionSource(activeVersion);
+          setCreateVersionOpen(true);
+        }}
+        onGenerateShortsAi={() => void sendChatMessage(GENERATE_SHORTS_PROMPT)}
+        onBatchRender={() => void handleBatchRender()}
+        onRetryFailedClip={(clipId) => void handleRetryClipIngest(clipId)}
+        onOpenMotionDialog={() => setMotionDialogOpen(true)}
+        onOpenLinkCardDialog={() => setLinkCardDialogOpen(true)}
+        onTriggerUploadImage={() => visualImageInputRef.current?.click()}
+        onTriggerAddClip={() => addClipFileInputRef.current?.click()}
+        onTriggerRecordClip={() => addClipCameraInputRef.current?.click()}
+        onRender={() => void handleRender()}
+        onOpenSettings={() => setSettingsDialogOpen(true)}
+        onRebuildBaseline={() => void handleRebuildBaseline()}
+        onToggleRightPane={() => layout.setRightOpen(!layout.rightOpen)}
+      />
 
       {error && (
-        <Alert severity="error" sx={{ mb: 2 }}>
+        <Alert severity="error" onClose={() => setError(null)} sx={{ borderRadius: 0, py: 0.5, flexShrink: 0 }}>
           {error}
         </Alert>
       )}
 
-      {project.status === "Failed" && (
-        <Alert
-          severity="error"
-          sx={{ mb: 2 }}
-          data-testid="project-failed-alert"
-          action={
-            (() => {
-              const failedClip = sourceClips.find((c) => c.status === "Failed");
-              return failedClip ? (
-                <Button
-                  size="small"
-                  color="inherit"
-                  onClick={() => void handleRetryClipIngest(failedClip.id)}
-                  data-testid="project-failed-retry-btn"
-                >
-                  Retry Ingest
-                </Button>
-              ) : undefined;
-            })()
-          }
-        >
-          {project.errorMessage || "Video processing failed."}
-        </Alert>
-      )}
-
-      {(uploadingRaw || project.status === "Ingesting" || isActiveVersionRendering || anyClipIngesting) && (
-        <Box sx={{ mb: 2 }}>
-          <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 0.5 }}>
-            {uploadingRaw
-              ? `Uploading ${uploadingLabel || "clip"}${uploadProgress ? ` (${uploadProgress.percent}%)` : "..."}`
-              : anyClipIngesting && project.status === "ReadyForReview"
-                ? `Ingesting additional clip (${sourceClips.find((c) => c.status === "Ingesting")?.statusMessage || "Analyzing & transcribing"})...`
-                : activeVersion?.statusMessage || project.statusMessage || activeStatusLabel}
-          </Typography>
-          <LinearProgress
-            variant={
-              uploadingRaw && uploadProgress
-                ? "determinate"
-                : isActiveVersionRendering
-                  ? "determinate"
-                  : "indeterminate"
-            }
-            value={uploadingRaw && uploadProgress ? uploadProgress.percent : activeRenderPercent}
-          />
-        </Box>
-      )}
-
-      <VideoMetadataPanel
-        title={isSecondaryVersion && activeVersion ? activeVersion.title : project.title}
-        description={isSecondaryVersion && activeVersion ? activeVersion.description : project.description}
-        versionLabel={
-          isSecondaryVersion && activeVersion
-            ? `${activeVersion.kind} · ${activeVersion.title}`
-            : activeVersion?.title ?? "Main Edit"
-        }
-        isIngesting={project.status === "Ingesting" || anyClipIngesting}
-        canGenerate={totalTranscriptLines > 0 && project.status !== "Uploading" && project.status !== "Ingesting"}
-        saving={savingMetadata}
-        regenerating={regeneratingMetadata}
-        onSave={handleSaveMetadata}
-        onRegenerate={handleRegenerateMetadata}
-      />
-
       {project.status === "Uploading" && (
-        <Card variant="outlined" sx={{ mb: 2, borderRadius: 2.5 }}>
-          <CardContent>
-            <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" alignItems="center" gap={2}>
-              <div>
-                <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
-                  Source Video Pending
-                </Typography>
-                <Typography variant="caption" color="text.secondary">
-                  Upload your raw recording to generate the proxy preview, silence cuts, and transcript.
-                </Typography>
-              </div>
-              <input
-                ref={uploadInputRef}
-                type="file"
-                accept="video/*"
-                className="hidden"
-                onChange={handleUploadRaw}
-              />
-              <Button
-                variant="contained"
-                startIcon={<UploadFileOutlinedIcon />}
-                onClick={() => uploadInputRef.current?.click()}
-                disabled={uploadingRaw}
-              >
-                {uploadingRaw && uploadProgress
-                  ? `Uploading ${uploadProgress.percent}%`
-                  : "Upload Raw Video"}
-              </Button>
-            </Stack>
-          </CardContent>
-        </Card>
+        <Stack
+          direction={{ xs: "column", sm: "row" }}
+          justifyContent="space-between"
+          alignItems="center"
+          spacing={1}
+          sx={{
+            px: 2,
+            py: 1,
+            flexShrink: 0,
+            bgcolor: "action.hover",
+            borderBottom: 1,
+            borderColor: "divider",
+          }}
+        >
+          <Typography variant="caption" color="text.secondary">
+            Source video pending — upload your raw recording to generate the proxy preview, silence cuts, and transcript.
+          </Typography>
+          <Button
+            size="small"
+            variant="contained"
+            startIcon={<UploadFileOutlinedIcon fontSize="small" />}
+            onClick={() => uploadInputRef.current?.click()}
+            disabled={uploadingRaw}
+          >
+            {uploadingRaw && uploadProgress ? `Uploading ${uploadProgress.percent}%` : "Upload Raw Video"}
+          </Button>
+        </Stack>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <div className="lg:col-span-7 flex flex-col gap-4">
+      {isCompactViewport ? (
+        <Stack spacing={1.5} sx={{ p: 1.5 }}>
           <EdlPreviewPlayer
             key={activeVersion?.id ?? project.id}
             signedProxyUrl={detail.signedProxyUrl}
@@ -1105,549 +1256,169 @@ export const VideoStudioPage: React.FC = () => {
             seekTimelineSeconds={seekTimeline}
             onTimelineTimeChange={handleTimelineTimeChange}
           />
-        </div>
+          <EdlTimeline
+            edl={effectiveEdl}
+            sourceClips={sourceClips}
+            visualAssets={detail.visualAssets}
+            waveformPeaks={detail.waveformPeaks}
+            sourceDurationSeconds={project.sourceDurationSeconds}
+            currentTime={currentTimelineTime}
+            dirty={edlHistory.dirty}
+            saving={savingEdl}
+            selection={selection}
+            onSelectionChange={handleSelectionChange}
+            renderInlineInspector={false}
+            canUndo={edlHistory.canUndo}
+            canRedo={edlHistory.canRedo}
+            onUndo={edlHistory.undo}
+            onRedo={edlHistory.redo}
+            onDropVisualAsset={handleDropVisualAsset}
+            onSeekTimeline={triggerSeekTimeline}
+            onChangeEdl={edlHistory.applyChange}
+            onSaveEdl={handleSaveTimelineEdl}
+            onDiscardEdl={edlHistory.discard}
+          />
+          <Box sx={{ height: 420, border: 1, borderColor: "divider", borderRadius: 2, overflow: "hidden" }}>
+            {rightPaneContent}
+          </Box>
+          <Box sx={{ border: 1, borderColor: "divider", borderRadius: 2, overflow: "hidden", minHeight: 320 }}>
+            <StudioLeftRail
+              activeTab={layout.leftTab ?? "transcript"}
+              onToggleTab={layout.toggleLeftTab}
+              drawerWidth={Math.max(240, layout.leftWidth)}
+              onCloseDrawer={layout.closeLeftDrawer}
+            >
+              {renderLeftDrawerContent()}
+            </StudioLeftRail>
+          </Box>
+        </Stack>
+      ) : (
+        <>
+          <Box
+            sx={{
+              flex: 1,
+              minHeight: 0,
+              display: "flex",
+              overflow: "hidden",
+              position: "relative",
+            }}
+          >
+            <StudioLeftRail
+              activeTab={layout.leftTab}
+              onToggleTab={layout.toggleLeftTab}
+              drawerWidth={layout.leftWidth}
+              onCloseDrawer={layout.closeLeftDrawer}
+            >
+              {renderLeftDrawerContent()}
+            </StudioLeftRail>
 
-        <div className="lg:col-span-5 flex flex-col">
-          <Card variant="outlined" sx={{ borderRadius: 3, display: "flex", flexDirection: "column", height: "100%" }}>
-            <CardContent sx={{ display: "flex", flexDirection: "column", gap: 1.5, flex: 1 }}>
-              <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
-                AI Video Producer
-              </Typography>
+            {layout.leftTab && (
+              <StudioResizeHandle
+                orientation="vertical"
+                ariaLabel="Resize left drawer"
+                testId="studio-resize-left"
+                onResize={(dx) => layout.setLeftWidth(layout.leftWidth + dx)}
+              />
+            )}
 
-              <AgentQuestionCards
-                batches={questionBatches}
-                submitting={sendingChat}
-                onSubmitBatch={handleAnswerQuestions}
+            <Box
+              sx={{
+                flex: 1,
+                minWidth: 0,
+                minHeight: 0,
+                position: "relative",
+                overflow: "hidden",
+              }}
+            >
+              <EdlPreviewPlayer
+                key={activeVersion?.id ?? project.id}
+                studioMode
+                signedProxyUrl={detail.signedProxyUrl}
+                signedOutputUrl={detail.signedOutputUrl}
+                edl={effectiveEdl}
+                sourceClips={sourceClips}
+                transcript={detail.transcript}
+                projectAspectRatio={activeAspectRatio}
+                projectFramingMode={activeFramingMode}
+                visualAssets={detail.visualAssets}
+                targetDurationSeconds={activeTargetDuration}
+                seekSourceSeconds={seekSource}
+                seekTimelineSeconds={seekTimeline}
+                onTimelineTimeChange={handleTimelineTimeChange}
               />
 
-              <Box
-                sx={{
-                  flex: 1,
-                  minHeight: 280,
-                  maxHeight: 520,
-                  overflowY: "auto",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 1.5,
-                  pr: 0.5,
-                }}
-              >
-                {messages.length === 0 && !streamingText && (
-                  <Stack spacing={1.25}>
-                    <Typography variant="body2" color="text.secondary">
-                      {isSecondaryVersion && activeVersion
-                        ? `Editing "${activeVersion.title}" (${activeAspectRatio === "Portrait9x16" ? "9:16" : "16:9"}, target ${activeTargetDuration}s).`
-                        : `Ask the producer to trim to ${Math.round(activeTargetDuration / 60)} minutes, add charts, or inspect retake clusters.`}
-                    </Typography>
-                    <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-                      {starterPrompts.map((prompt) => (
-                        <Chip
-                          key={prompt}
-                          size="small"
-                          label={prompt}
-                          variant="outlined"
-                          clickable
-                          disabled={sendingChat}
-                          onClick={() => void sendChatMessage(prompt)}
-                          data-testid={`starter-chat-chip-${prompt.slice(0, 12).toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}
-                        />
-                      ))}
-                    </Stack>
-                  </Stack>
-                )}
-
-                {messages.map((m) => (
-                  <Box
-                    key={m.id}
+              {!layout.rightOpen && (
+                <Tooltip title="Open AI Producer / Inspector">
+                  <IconButton
+                    size="small"
+                    aria-label="Open right pane"
+                    onClick={() => layout.setRightOpen(true)}
+                    data-testid="studio-right-expand-btn"
                     sx={{
-                      alignSelf: m.role === "user" ? "flex-end" : "flex-start",
-                      maxWidth: "88%",
-                      p: 1.5,
-                      borderRadius: 2,
-                      bgcolor: m.role === "user" ? "primary.main" : "action.hover",
-                      color: m.role === "user" ? "primary.contrastText" : "text.primary",
-                      whiteSpace: "pre-wrap",
-                    }}
-                  >
-                    <Typography variant="body2">{m.content}</Typography>
-                  </Box>
-                ))}
-
-                {activeTools.length > 0 && (
-                  <Stack direction="row" spacing={0.5} flexWrap="wrap">
-                    {activeTools.map((t) => (
-                      <Chip key={t} size="small" label={`Running ${t}...`} color="info" variant="outlined" />
-                    ))}
-                  </Stack>
-                )}
-
-                {streamingText && (
-                  <Box
-                    sx={{
-                      alignSelf: "flex-start",
-                      maxWidth: "88%",
-                      p: 1.5,
-                      borderRadius: 2,
-                      bgcolor: "action.hover",
-                      whiteSpace: "pre-wrap",
-                    }}
-                  >
-                    <Typography variant="body2">{streamingText}</Typography>
-                  </Box>
-                )}
-              </Box>
-
-              <form onSubmit={handleSendChat}>
-                <Stack direction="row" spacing={1}>
-                  <TextField
-                    size="small"
-                    fullWidth
-                    placeholder="Tell the AI Producer what to cut or visualize..."
-                    value={chatInput}
-                    onChange={(e) => setChatInput(e.target.value)}
-                    disabled={sendingChat}
-                    inputProps={{ "data-testid": "video-chat-input" }}
-                  />
-                  <Button
-                    type="submit"
-                    variant="contained"
-                    disabled={sendingChat || !chatInput.trim()}
-                    aria-label="Send message"
-                    data-testid="video-chat-send-btn"
-                  >
-                    <SendRoundedIcon fontSize="small" />
-                  </Button>
-                </Stack>
-              </form>
-            </CardContent>
-          </Card>
-        </div>
-      </div>
-
-      <Box sx={{ mt: 2 }}>
-        <EdlTimeline
-          edl={effectiveEdl}
-          sourceClips={sourceClips}
-          visualAssets={detail.visualAssets}
-          waveformPeaks={detail.waveformPeaks}
-          sourceDurationSeconds={project.sourceDurationSeconds}
-          currentTime={currentTimelineTime}
-          dirty={edlDirty}
-          saving={savingEdl}
-          onSeekTimeline={triggerSeekTimeline}
-          onChangeEdl={(nextEdl) => {
-            setDraftEdl(nextEdl);
-            setEdlDirty(true);
-          }}
-          onSaveEdl={handleSaveTimelineEdl}
-          onDiscardEdl={() => {
-            setDraftEdl(detail.currentEdl ?? null);
-            setEdlDirty(false);
-          }}
-        />
-      </Box>
-
-      <Card variant="outlined" sx={{ borderRadius: 3, mt: 2 }}>
-        <Tabs
-          value={activeTab}
-          onChange={(_, v) => setActiveTab(v)}
-          variant="scrollable"
-          scrollButtons="auto"
-        >
-          <Tab label={`Transcript (${totalTranscriptLines})`} />
-          <Tab
-            label={`Captions${effectiveEdl?.captions?.enabled ? " (ON)" : ""}`}
-            data-testid="studio-tab-captions"
-          />
-          <Tab label={`Visuals (${detail.visualAssets.length})`} />
-          <Tab label={`Clips (${sourceClips.length})`} />
-          <Tab label={`Revisions (${detail.revisions.length})`} />
-          <Tab label={`Versions (${versions.length || 1})`} data-testid="studio-tab-versions" />
-        </Tabs>
-
-        <CardContent>
-          {activeTab === 0 && (
-            <TranscriptPanel
-              edl={effectiveEdl}
-              sourceClips={sourceClips}
-              transcript={detail.transcript}
-              retakeClusters={detail.retakeClusters}
-              currentClipId={currentClipId}
-              currentSourceTime={currentSourceTime}
-              onSeekSource={handleSeekFromTranscript}
-            />
-          )}
-
-          {activeTab === 1 && (
-            <CaptionsPanel
-              edl={effectiveEdl}
-              sourceClips={sourceClips}
-              transcript={detail.transcript}
-              signedSubtitlesUrl={detail.signedSubtitlesUrl}
-              saving={savingEdl}
-              onChangeEdl={(nextEdl) => {
-                setDraftEdl(nextEdl);
-                setEdlDirty(true);
-              }}
-              onSeekTimeline={triggerSeekTimeline}
-            />
-          )}
-
-          {activeTab === 2 && (
-            <Stack spacing={2}>
-              <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1}>
-                <Typography variant="caption" color="text.secondary">
-                  Generate charts, diagrams, code snippets, upload screenshots, or create URL news link cards.
-                </Typography>
-                <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-                  <input
-                    ref={visualImageInputRef}
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp,image/gif"
-                    className="hidden"
-                    onChange={handleUploadVisualImage}
-                    data-testid="upload-visual-image-input"
-                  />
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    startIcon={<AddPhotoAlternateOutlinedIcon />}
-                    disabled={uploadingVisual}
-                    onClick={() => visualImageInputRef.current?.click()}
-                    data-testid="upload-visual-image-btn"
-                  >
-                    {uploadingVisual ? "Uploading..." : "Upload Image"}
-                  </Button>
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    startIcon={<LinkOutlinedIcon />}
-                    onClick={() => setLinkCardDialogOpen(true)}
-                    data-testid="add-link-card-btn"
-                  >
-                    Add Link Card
-                  </Button>
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    startIcon={<AutoAwesomeOutlinedIcon />}
-                    onClick={() => setMotionDialogOpen(true)}
-                    data-testid="add-motion-graphic-btn"
-                  >
-                    Add Motion Graphic
-                  </Button>
-                </Stack>
-              </Stack>
-
-              {detail.visualAssets.length === 0 ? (
-                <Typography variant="caption" color="text.secondary">
-                  No visual assets created yet.
-                </Typography>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {detail.visualAssets.map((asset) => {
-                    const refOverlay = effectiveEdl?.overlays.find(
-                      (o) => o.mediaAssetId === asset.id
-                    );
-                    const isDeletingAsset = busyAssetId === asset.id;
-                    const isMotion = asset.kind === "MotionGraphic" || Boolean(asset.mimeType?.startsWith("video/"));
-                    const previewSrc = isMotion ? (asset.posterSignedUrl ?? asset.signedUrl) : asset.signedUrl;
-                    return (
-                      <Card key={asset.id} variant="outlined" sx={{ borderRadius: 2 }}>
-                        {isMotion && !asset.posterSignedUrl ? (
-                          <video
-                            src={asset.signedUrl}
-                            muted
-                            loop
-                            playsInline
-                            className="w-full h-36 object-contain bg-black"
-                          />
-                        ) : (
-                          <img
-                            src={previewSrc}
-                            alt={asset.title}
-                            className="w-full h-36 object-contain bg-black"
-                          />
-                        )}
-                        <CardContent sx={{ p: 1.5 }}>
-                          <Stack direction="row" spacing={0.75} alignItems="center" justifyContent="space-between" sx={{ mb: 0.75 }}>
-                            <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap">
-                              <Chip size="small" label={isMotion ? "Motion" : asset.kind} color={isMotion ? "secondary" : "default"} />
-                              {isMotion && asset.durationSeconds && (
-                                <Typography variant="caption" color="text.secondary">
-                                  {asset.durationSeconds.toFixed(1)}s WebM
-                                </Typography>
-                              )}
-                              <Typography variant="caption" color="text.secondary">
-                                {asset.width}x{asset.height}
-                              </Typography>
-                              {refOverlay ? (
-                                <Chip
-                                  size="small"
-                                  color="primary"
-                                  variant="outlined"
-                                  label={`On Timeline (${formatTimecode(refOverlay.timelineStart)})`}
-                                  onClick={() => triggerSeekTimeline(refOverlay.timelineStart)}
-                                />
-                              ) : (
-                                effectiveEdl && (
-                                  <Button
-                                    size="small"
-                                    variant="text"
-                                    onClick={() => {
-                                      const { edl: nextEdl } = addOverlayToEdl(
-                                        effectiveEdl,
-                                        asset,
-                                        currentTimelineTime
-                                      );
-                                      setDraftEdl(nextEdl);
-                                      setEdlDirty(true);
-                                    }}
-                                  >
-                                    Place at Playhead
-                                  </Button>
-                                )
-                              )}
-                            </Stack>
-                            <IconButton
-                              size="small"
-                              color="error"
-                              aria-label={`Delete ${asset.title}`}
-                              disabled={Boolean(refOverlay) || isDeletingAsset}
-                              title={
-                                refOverlay
-                                  ? "Remove this asset from the timeline before deleting"
-                                  : "Delete unused asset"
-                              }
-                              onClick={() => void handleDeleteVisualAsset(asset.id)}
-                              data-testid={`delete-visual-asset-btn-${asset.id}`}
-                            >
-                              <DeleteOutlineIcon fontSize="small" />
-                            </IconButton>
-                          </Stack>
-                          <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>
-                            {asset.title}
-                          </Typography>
-                        </CardContent>
-                      </Card>
-                    );
-                  })}
-                </div>
-              )}
-            </Stack>
-          )}
-
-          {activeTab === 3 && (
-            sourceClips.length === 0 ? (
-              <Typography variant="caption" color="text.secondary">
-                No source clips uploaded yet.
-              </Typography>
-            ) : (
-              <Stack spacing={1.25} data-testid="source-clips-list">
-                {sourceClips.map((clip) => {
-                  const firstClipSegIndex = effectiveEdl?.segments.findIndex(
-                    (s) => (s.clipId ?? defaultClipId) === clip.id
-                  ) ?? -1;
-                  const isUsedInEdl = firstClipSegIndex >= 0;
-                  const firstClipTimelineStart = isUsedInEdl
-                    ? effectiveEdl!.segments
-                        .slice(0, firstClipSegIndex)
-                        .reduce((acc, s) => acc + Math.max(0, s.sourceEnd - s.sourceStart), 0)
-                    : 0;
-                  const isEditing = editingClipId === clip.id;
-
-                  return (
-                    <Stack
-                      key={clip.id}
-                      data-testid={`source-clip-row-${clip.id}`}
-                      direction={{ xs: "column", sm: "row" }}
-                      justifyContent="space-between"
-                      alignItems={{ xs: "flex-start", sm: "center" }}
-                      spacing={1.25}
-                      sx={{
-                        p: 1.5,
-                        borderRadius: 2,
-                        border: 1,
-                        borderColor: "divider",
-                      }}
-                    >
-                      <Box sx={{ minWidth: 0, flex: 1 }}>
-                        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" sx={{ mb: 0.5 }}>
-                          <Chip size="small" label={`Clip ${clip.clipIndex}`} color="primary" variant="outlined" />
-                          <Chip
-                            size="small"
-                            label={clip.status}
-                            color={clip.status === "Ready" ? "success" : clip.status === "Failed" ? "error" : "info"}
-                          />
-                          {clip.durationSeconds && (
-                            <Typography variant="caption" color="text.secondary" sx={{ fontFamily: "monospace" }}>
-                              {formatTimecode(clip.durationSeconds)}
-                            </Typography>
-                          )}
-                          {clip.width && clip.height && (
-                            <Typography variant="caption" color="text.secondary">
-                              {clip.width}x{clip.height}
-                            </Typography>
-                          )}
-                        </Stack>
-
-                        {isEditing ? (
-                          <Stack direction="row" spacing={0.5} alignItems="center" sx={{ maxWidth: 360 }}>
-                            <TextField
-                              size="small"
-                              fullWidth
-                              value={editingClipTitle}
-                              onChange={(e) => setEditingClipTitle(e.target.value)}
-                              disabled={savingEdl}
-                            />
-                            <IconButton
-                              size="small"
-                              color="primary"
-                              aria-label="Save clip title"
-                              disabled={savingEdl || !editingClipTitle.trim()}
-                              onClick={() => void handleSaveClipTitle(clip.id)}
-                            >
-                              <CheckIcon fontSize="small" />
-                            </IconButton>
-                            <IconButton
-                              size="small"
-                              aria-label="Cancel rename"
-                              onClick={() => setEditingClipId(null)}
-                            >
-                              <CloseIcon fontSize="small" />
-                            </IconButton>
-                          </Stack>
-                        ) : (
-                          <Stack direction="row" spacing={0.5} alignItems="center">
-                            <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>
-                              {clip.title}
-                            </Typography>
-                            <IconButton
-                              size="small"
-                              aria-label={`Rename ${clip.title}`}
-                              onClick={() => {
-                                setEditingClipId(clip.id);
-                                setEditingClipTitle(clip.title);
-                              }}
-                            >
-                              <EditOutlinedIcon fontSize="inherit" />
-                            </IconButton>
-                          </Stack>
-                        )}
-
-                        {clip.errorMessage && (
-                          <Typography variant="caption" color="error" sx={{ display: "block" }}>
-                            {clip.errorMessage}
-                          </Typography>
-                        )}
-                      </Box>
-
-                      <Stack direction="row" spacing={1}>
-                        {clip.status === "Failed" && (
-                          <Button
-                            size="small"
-                            variant="outlined"
-                            color="warning"
-                            startIcon={<ReplayOutlinedIcon />}
-                            disabled={savingEdl}
-                            onClick={() => void handleRetryClipIngest(clip.id)}
-                            data-testid={`retry-clip-ingest-btn-${clip.id}`}
-                          >
-                            Retry Ingest
-                          </Button>
-                        )}
-                        {isUsedInEdl && (
-                          <Button
-                            size="small"
-                            variant="outlined"
-                            onClick={() => triggerSeekTimeline(firstClipTimelineStart)}
-                          >
-                            Jump to Clip
-                          </Button>
-                        )}
-                        <Button
-                          size="small"
-                          variant="outlined"
-                          color="error"
-                          startIcon={<DeleteOutlineIcon />}
-                          disabled={savingEdl || isUsedInEdl}
-                          onClick={() => void handleDeleteClip(clip.id)}
-                          title={isUsedInEdl ? "Remove this clip's cuts from the timeline before deleting" : "Delete unreferenced clip"}
-                          data-testid={`delete-clip-btn-${clip.id}`}
-                        >
-                          Delete
-                        </Button>
-                      </Stack>
-                    </Stack>
-                  );
-                })}
-              </Stack>
-            )
-          )}
-
-          {activeTab === 4 && (
-            detail.revisions.length === 0 ? (
-              <Typography variant="caption" color="text.secondary">
-                No revisions saved yet.
-              </Typography>
-            ) : (
-              <Stack spacing={1}>
-                {detail.revisions.map((rev) => (
-                  <Stack
-                    key={rev.id}
-                    direction="row"
-                    justifyContent="space-between"
-                    alignItems="center"
-                    sx={{
-                      p: 1.25,
-                      borderRadius: 1.5,
+                      position: "absolute",
+                      top: 10,
+                      right: 10,
+                      bgcolor: "background.paper",
                       border: 1,
                       borderColor: "divider",
+                      "&:hover": { bgcolor: "action.hover" },
                     }}
                   >
-                    <div>
-                      <Typography variant="caption" sx={{ fontWeight: 700 }}>
-                        Rev {rev.revisionNumber} · {rev.author} ({formatTimecode(rev.estimatedDurationSeconds)})
-                      </Typography>
-                      {rev.summary && (
-                        <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
-                          {rev.summary}
-                        </Typography>
-                      )}
-                    </div>
-                    <Button
-                      size="small"
-                      startIcon={<RestoreOutlinedIcon />}
-                      disabled={savingEdl}
-                      onClick={() => handleRestoreRevision(rev.revisionNumber)}
-                    >
-                      Restore
-                    </Button>
-                  </Stack>
-                ))}
-              </Stack>
-            )
-          )}
+                    <ChevronLeftIcon fontSize="small" />
+                  </IconButton>
+                </Tooltip>
+              )}
+            </Box>
 
-          {activeTab === 5 && (
-            <VersionsPanel
-              projectTitle={project.title}
-              versions={versions}
-              activeVersionId={activeVersion?.id}
-              busy={savingEdl || renderingTrigger || batchRendering || creatingVersion}
-              onSelectVersion={handleSelectVersion}
-              onRenderVersion={(vid) => void handleRenderSpecificVersion(vid)}
-              onBatchRender={() => void handleBatchRender()}
-              onCreateVersion={(src) => {
-                setCreateVersionSource(src ?? activeVersion);
-                setCreateVersionOpen(true);
-              }}
-              onGenerateShortsWithAi={() => void sendChatMessage(GENERATE_SHORTS_PROMPT)}
-              onDeleteVersion={(vid) => void handleDeleteVersion(vid)}
+            {layout.rightOpen && (
+              <>
+                <StudioResizeHandle
+                  orientation="vertical"
+                  ariaLabel="Resize right pane"
+                  testId="studio-resize-right"
+                  onResize={(dx) => layout.setRightWidth(layout.rightWidth - dx)}
+                />
+                <Box sx={{ width: layout.rightWidth, height: "100%", minHeight: 0, flexShrink: 0 }}>
+                  {rightPaneContent}
+                </Box>
+              </>
+            )}
+          </Box>
+
+          <StudioResizeHandle
+            orientation="horizontal"
+            ariaLabel="Resize timeline height"
+            testId="studio-resize-timeline"
+            onResize={(dy) => layout.setTimelineHeight(layout.timelineHeight - dy)}
+          />
+
+          <Box sx={{ height: layout.timelineHeight, flexShrink: 0, overflow: "hidden" }}>
+            <EdlTimeline
+              docked
+              edl={effectiveEdl}
+              sourceClips={sourceClips}
+              visualAssets={detail.visualAssets}
+              waveformPeaks={detail.waveformPeaks}
+              sourceDurationSeconds={project.sourceDurationSeconds}
+              currentTime={currentTimelineTime}
+              dirty={edlHistory.dirty}
+              saving={savingEdl}
+              selection={selection}
+              onSelectionChange={handleSelectionChange}
+              renderInlineInspector={false}
+              canUndo={edlHistory.canUndo}
+              canRedo={edlHistory.canRedo}
+              onUndo={edlHistory.undo}
+              onRedo={edlHistory.redo}
+              onDropVisualAsset={handleDropVisualAsset}
+              onSeekTimeline={triggerSeekTimeline}
+              onChangeEdl={edlHistory.applyChange}
+              onSaveEdl={handleSaveTimelineEdl}
+              onDiscardEdl={edlHistory.discard}
             />
-          )}
-        </CardContent>
-      </Card>
+          </Box>
+        </>
+      )}
 
       <AddLinkCardDialog
         open={linkCardDialogOpen}
@@ -1666,14 +1437,14 @@ export const VideoStudioPage: React.FC = () => {
           );
           if (opts.placeOnTimeline && effectiveEdl) {
             const targetLayout = opts.layout === "compact" ? "lower_third" : "split_top";
-            const { edl: nextEdl } = addOverlayToEdl(
+            const { edl: nextEdl, added } = addOverlayToEdl(
               effectiveEdl,
               asset,
               currentTimelineTime,
               targetLayout
             );
-            setDraftEdl(nextEdl);
-            setEdlDirty(true);
+            edlHistory.applyChange(nextEdl);
+            handleSelectionChange({ kind: "overlay", id: added.id });
           }
         }}
       />
@@ -1694,14 +1465,14 @@ export const VideoStudioPage: React.FC = () => {
               : prev
           );
           if (opts.placeOnTimeline && effectiveEdl) {
-            const { edl: nextEdl } = addOverlayToEdl(
+            const { edl: nextEdl, added } = addOverlayToEdl(
               effectiveEdl,
               asset,
               currentTimelineTime,
               opts.layout
             );
-            setDraftEdl(nextEdl);
-            setEdlDirty(true);
+            edlHistory.applyChange(nextEdl);
+            handleSelectionChange({ kind: "overlay", id: added.id });
           }
         }}
       />

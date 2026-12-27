@@ -40,4 +40,50 @@ describe("AppLayout", () => {
     fireEvent.click(collapseBtn);
     expect(localStorage.getItem("social-worker-sidebar-collapsed")).toBe("true");
   });
+
+  it("renders full-bleed studio shell without sidebar or top bar on /videos/:id", () => {
+    render(
+      <ColorModeProvider>
+        <MemoryRouter initialEntries={["/videos/proj-123"]}>
+          <AppLayout>
+            <div data-testid="studio-child">Studio</div>
+          </AppLayout>
+        </MemoryRouter>
+      </ColorModeProvider>
+    );
+
+    expect(screen.getByTestId("fullbleed-studio-shell")).toBeInTheDocument();
+    expect(screen.getByTestId("studio-child")).toHaveTextContent("Studio");
+    expect(screen.queryByText("social-worker")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Collapse sidebar")).not.toBeInTheDocument();
+  });
+
+  it("keeps standard shell on /videos and /videos/new", () => {
+    const { unmount } = render(
+      <ColorModeProvider>
+        <MemoryRouter initialEntries={["/videos"]}>
+          <AppLayout>
+            <div data-testid="list-child">List</div>
+          </AppLayout>
+        </MemoryRouter>
+      </ColorModeProvider>
+    );
+
+    expect(screen.queryByTestId("fullbleed-studio-shell")).not.toBeInTheDocument();
+    expect(screen.getByText("social-worker")).toBeInTheDocument();
+    unmount();
+
+    render(
+      <ColorModeProvider>
+        <MemoryRouter initialEntries={["/videos/new"]}>
+          <AppLayout>
+            <div data-testid="new-child">New</div>
+          </AppLayout>
+        </MemoryRouter>
+      </ColorModeProvider>
+    );
+
+    expect(screen.queryByTestId("fullbleed-studio-shell")).not.toBeInTheDocument();
+    expect(screen.getByText("social-worker")).toBeInTheDocument();
+  });
 });

@@ -24,6 +24,7 @@ export interface VideoMetadataPanelProps {
   canGenerate?: boolean;
   saving?: boolean;
   regenerating?: boolean;
+  compact?: boolean;
   onSave: (patch: { title: string; description: string }) => Promise<void>;
   onRegenerate: (req?: RegenerateVideoMetadataRequest) => Promise<void>;
 }
@@ -36,6 +37,7 @@ export const VideoMetadataPanel: React.FC<VideoMetadataPanelProps> = ({
   canGenerate = false,
   saving = false,
   regenerating = false,
+  compact = false,
   onSave,
   onRegenerate,
 }) => {
@@ -110,13 +112,18 @@ export const VideoMetadataPanel: React.FC<VideoMetadataPanelProps> = ({
   const busy = saving || regenerating;
 
   return (
-    <Card variant="outlined" sx={{ mb: 2, borderRadius: 2.5 }} data-testid="video-metadata-panel">
-      <CardContent sx={{ py: 1.5, "&:last-child": { pb: 1.5 } }}>
+    <Card
+      variant={compact ? "elevation" : "outlined"}
+      elevation={compact ? 0 : undefined}
+      sx={compact ? { bgcolor: "transparent" } : { mb: 2, borderRadius: 2.5 }}
+      data-testid="video-metadata-panel"
+    >
+      <CardContent sx={compact ? { p: 0, "&:last-child": { pb: 0 } } : { py: 1.5, "&:last-child": { pb: 1.5 } }}>
         {!editing ? (
           <Stack
-            direction={{ xs: "column", md: "row" }}
+            direction={compact ? "column" : { xs: "column", md: "row" }}
             justifyContent="space-between"
-            alignItems={{ xs: "stretch", md: "flex-start" }}
+            alignItems={compact ? "stretch" : { xs: "stretch", md: "flex-start" }}
             spacing={1.5}
           >
             <Box sx={{ minWidth: 0, flex: 1 }}>

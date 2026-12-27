@@ -292,7 +292,8 @@ describe("Multi-Version Video Studio Components", () => {
     expect(await screen.findByTestId("version-switcher-bar")).toBeInTheDocument();
     expect(await screen.findByText("Main Edit ready")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId("version-chip-ver-2"));
+    fireEvent.click(screen.getByTestId("version-switcher-bar"));
+    fireEvent.click(await screen.findByTestId("version-chip-ver-2"));
 
     await waitFor(() => {
       expect(getDetailSpy).toHaveBeenCalledWith("proj-1", "ver-2");
@@ -300,12 +301,14 @@ describe("Multi-Version Video Studio Components", () => {
     });
     expect(await screen.findByText("Vertical Hook chat thread")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId("render-all-versions-btn"));
+    fireEvent.click(screen.getByTestId("version-switcher-bar"));
+    fireEvent.click(await screen.findByTestId("render-all-versions-btn"));
     await waitFor(() => {
       expect(batchRenderSpy).toHaveBeenCalledWith("proj-1", { includeUpToDate: false });
     });
 
-    fireEvent.click(screen.getByTestId("generate-shorts-ai-btn"));
+    fireEvent.click(screen.getByTestId("version-switcher-bar"));
+    fireEvent.click(await screen.findByTestId("generate-shorts-ai-btn"));
     await waitFor(() => {
       expect(streamChatSpy).toHaveBeenCalled();
     });
@@ -374,6 +377,7 @@ describe("Multi-Version Video Studio Components", () => {
       </MemoryRouter>
     );
 
+    fireEvent.click(await screen.findByTestId("studio-rail-details"));
     expect(await screen.findByTestId("video-metadata-panel")).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("metadata-regenerate-btn"));
@@ -395,7 +399,8 @@ describe("Multi-Version Video Studio Components", () => {
       });
     });
 
-    fireEvent.click(screen.getByTestId("version-chip-ver-2"));
+    fireEvent.click(screen.getByTestId("version-switcher-bar"));
+    fireEvent.click(await screen.findByTestId("version-chip-ver-2"));
     await waitFor(() => {
       expect(screen.getByTestId("metadata-description-preview")).toHaveTextContent("Punchy vertical hook description");
     });

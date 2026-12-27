@@ -1158,7 +1158,7 @@ describe("Video Studio UI Components", () => {
       expect(renderSpy).toHaveBeenCalledWith("proj-gap-1");
     });
 
-    fireEvent.click(screen.getByRole("tab", { name: /Visuals/i }));
+    fireEvent.click(screen.getByTestId("studio-rail-visuals"));
     const fileInput = screen.getByTestId("upload-visual-image-input") as HTMLInputElement;
     const pngFile = new File([new Uint8Array([137, 80, 78, 71])], "slide.png", { type: "image/png" });
     fireEvent.change(fileInput, { target: { files: [pngFile] } });
@@ -1173,7 +1173,7 @@ describe("Video Studio UI Components", () => {
       expect(deleteAssetSpy).toHaveBeenCalledWith("proj-gap-1", "asset-unused-1");
     });
 
-    fireEvent.click(screen.getByRole("tab", { name: /Clips/i }));
+    fireEvent.click(screen.getByTestId("studio-rail-clips"));
     fireEvent.click(screen.getByTestId("retry-clip-ingest-btn-clip-failed-1"));
     await waitFor(() => {
       expect(retrySpy).toHaveBeenCalledWith("proj-gap-1", "clip-failed-1");

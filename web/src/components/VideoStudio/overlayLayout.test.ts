@@ -81,4 +81,18 @@ describe("overlayLayout", () => {
     expect(landscapeSx.aspectRatio).toBe("16 / 9");
     expect(landscapeSx.overflow).toBe("hidden");
   });
+
+  it("computes fluid container-query canvas sx for studio mode", () => {
+    const portraitFluid = getCanvasContainerSx(true, true) as Record<string, unknown>;
+    expect(portraitFluid.aspectRatio).toBe("9 / 16");
+    expect(String(portraitFluid.width)).toContain("100cqw");
+    expect(String(portraitFluid.width)).toContain("100cqh");
+    expect(portraitFluid.maxHeight).toBe("100%");
+
+    const landscapeFluid = getCanvasContainerSx(false, true) as Record<string, unknown>;
+    expect(landscapeFluid.aspectRatio).toBe("16 / 9");
+    expect(String(landscapeFluid.width)).toContain("100cqw");
+    expect(String(landscapeFluid.width)).toContain("100cqh");
+    expect(landscapeFluid.maxWidth).toBe("100%");
+  });
 });

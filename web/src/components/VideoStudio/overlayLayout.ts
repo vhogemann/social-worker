@@ -126,7 +126,24 @@ export function getOverlayRenderSpec(
   }
 }
 
-export function getCanvasContainerSx(isPortrait: boolean): SxProps<Theme> {
+export function getCanvasContainerSx(isPortrait: boolean, fluid = false): SxProps<Theme> {
+  if (fluid) {
+    return {
+      position: "relative",
+      overflow: "hidden",
+      bgcolor: "#000000",
+      aspectRatio: isPortrait ? "9 / 16" : "16 / 9",
+      width: isPortrait
+        ? "min(100%, 100cqw, calc(100cqh * 9 / 16))"
+        : "min(100%, 100cqw, calc(100cqh * 16 / 9))",
+      maxWidth: "100%",
+      maxHeight: "100%",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+    };
+  }
+
   return {
     position: "relative",
     overflow: "hidden",

@@ -105,6 +105,7 @@ export interface EdlPreviewPlayerProps {
   seekSourceSeconds?: { time: number; clipId?: string | null; seq: number } | null;
   seekTimelineSeconds?: { time: number; seq: number } | null;
   onTimelineTimeChange?: (timelineTimeSeconds: number) => void;
+  studioMode?: boolean;
 }
 
 const PLAYBACK_SPEEDS = [1, 1.25, 1.5, 2] as const;
@@ -122,6 +123,7 @@ export const EdlPreviewPlayer: React.FC<EdlPreviewPlayerProps> = ({
   seekSourceSeconds,
   seekTimelineSeconds,
   onTimelineTimeChange,
+  studioMode = false,
 }) => {
   const outputVideoRef = useRef<HTMLVideoElement>(null);
   const clipVideoRefs = useRef<Map<string, HTMLVideoElement>>(new Map());
@@ -549,30 +551,56 @@ export const EdlPreviewPlayer: React.FC<EdlPreviewPlayerProps> = ({
 
   return (
     <Box
-      sx={{
-        borderRadius: 3,
-        border: 1,
-        borderColor: "divider",
-        overflow: "hidden",
-        bgcolor: "background.paper",
-      }}
+      sx={
+        studioMode
+          ? {
+              height: "100%",
+              minHeight: 0,
+              display: "flex",
+              flexDirection: "column",
+              overflow: "hidden",
+              bgcolor: "#09090b",
+            }
+          : {
+              borderRadius: 3,
+              border: 1,
+              borderColor: "divider",
+              overflow: "hidden",
+              bgcolor: "background.paper",
+            }
+      }
       data-testid="edl-preview-player"
     >
       <Box
         data-testid="preview-stage"
-        sx={{
-          width: "100%",
-          bgcolor: "#05070a",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          overflow: "hidden",
-        }}
+        sx={
+          studioMode
+            ? {
+                flex: 1,
+                minHeight: 0,
+                width: "100%",
+                p: 1.5,
+                bgcolor: "#09090b",
+                containerType: "size",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                overflow: "hidden",
+              }
+            : {
+                width: "100%",
+                bgcolor: "#05070a",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                overflow: "hidden",
+              }
+        }
       >
         <Box
           data-testid="preview-video-canvas"
           data-aspect-ratio={aspectRatio}
-          sx={getCanvasContainerSx(isPortrait)}
+          sx={getCanvasContainerSx(isPortrait, studioMode)}
         >
           {mode === "output" ? (
             signedOutputUrl ? (
@@ -814,9 +842,23 @@ export const EdlPreviewPlayer: React.FC<EdlPreviewPlayerProps> = ({
         </Box>
       </Box>
 
-      <Box sx={{ p: 1.5 }}>
-        <Stack direction="row" spacing={1.5} alignItems="center">
+      <Box
+        sx={
+          studioMode
+            ? {
+                px: 1.5,
+                py: 0.75,
+                flexShrink: 0,
+                bgcolor: "background.paper",
+                borderTop: 1,
+                borderColor: "divider",
+              }
+            : { p: 1.5 }
+        }
+      >
+        <Stack direction="row" spacing={1.25} alignItems="center">
           <IconButton
+            size={studioMode ? "small" : "medium"}
             onClick={handleTogglePlay}
             disabled={!hasAnyVideo}
             color="primary"
@@ -835,6 +877,7 @@ export const EdlPreviewPlayer: React.FC<EdlPreviewPlayerProps> = ({
             onChange={handleScrub}
             disabled={!hasAnyVideo || totalDuration <= 0}
             aria-label="Timeline position"
+            sx={{ flex: 1 }}
           />
 
           <Typography variant="caption" sx={{ fontFamily: "monospace", whiteSpace: "nowrap" }}>
@@ -850,7 +893,7 @@ export const EdlPreviewPlayer: React.FC<EdlPreviewPlayerProps> = ({
               setPlaybackRate(PLAYBACK_SPEEDS[(idx + 1) % PLAYBACK_SPEEDS.length]);
             }}
             data-testid="preview-speed-btn"
-            sx={{ minWidth: 48, px: 1, fontFamily: "monospace" }}
+            sx={{ minWidth: 46, px: 0.75, fontFamily: "monospace" }}
           >
             {playbackRate}x
           </Button>
@@ -864,32 +907,17 @@ export const EdlPreviewPlayer: React.FC<EdlPreviewPlayerProps> = ({
           >
             {muted ? <VolumeOffOutlinedIcon fontSize="small" /> : <VolumeUpOutlinedIcon fontSize="small" />}
           </IconButton>
-        </Stack>
 
-        <Stack
-          direction="row"
-          justifyContent="space-between"
-          alignItems="center"
-          flexWrap="wrap"
-          gap={1}
-          sx={{ mt: 1 }}
-        >
-          <Stack direction="row" spacing={1} alignItems="center">
+          {studioMode && (
             <Chip
               size="small"
-              label={`Target: ${formatTimecode(targetDurationSeconds)} (${targetDelta >= 0 ? "+" : ""}${targetDelta}s)`}
+              label={`${formatTimecode(targetDurationSeconds)} (${targetDelta >= 0 ? "+" : ""}${targetDelta}s)`}
               variant="outlined"
+              sx={{ display: { xs: "none", lg: "inline-flex" } }}
             />
-            {edl && (
-              <Chip
-                size="small"
-                label={`${edl.segments.length} cuts · ${edl.overlays.length} overlays${(edl.textOverlays?.length ?? 0) > 0 ? ` · ${edl.textOverlays!.length} text` : ""}${edl.captions?.enabled ? " · Captions ON" : ""}`}
-                variant="outlined"
-              />
-            )}
-          </Stack>
+          )}
 
-          {signedOutputUrl && (
+          {studioMode && signedOutputUrl && (
             <ToggleButtonGroup
               size="small"
               exclusive
@@ -904,11 +932,61 @@ export const EdlPreviewPlayer: React.FC<EdlPreviewPlayerProps> = ({
                 setMode(val);
               }}
             >
-              <ToggleButton value="edl">EDL Preview</ToggleButton>
-              <ToggleButton value="output">Final Render</ToggleButton>
+              <ToggleButton value="edl" sx={{ py: 0.25, px: 1, fontSize: 12 }}>
+                EDL
+              </ToggleButton>
+              <ToggleButton value="output" sx={{ py: 0.25, px: 1, fontSize: 12 }}>
+                Output
+              </ToggleButton>
             </ToggleButtonGroup>
           )}
         </Stack>
+
+        {!studioMode && (
+          <Stack
+            direction="row"
+            justifyContent="space-between"
+            alignItems="center"
+            flexWrap="wrap"
+            gap={1}
+            sx={{ mt: 1 }}
+          >
+            <Stack direction="row" spacing={1} alignItems="center">
+              <Chip
+                size="small"
+                label={`Target: ${formatTimecode(targetDurationSeconds)} (${targetDelta >= 0 ? "+" : ""}${targetDelta}s)`}
+                variant="outlined"
+              />
+              {edl && (
+                <Chip
+                  size="small"
+                  label={`${edl.segments.length} cuts · ${edl.overlays.length} overlays${(edl.textOverlays?.length ?? 0) > 0 ? ` · ${edl.textOverlays!.length} text` : ""}${edl.captions?.enabled ? " · Captions ON" : ""}`}
+                  variant="outlined"
+                />
+              )}
+            </Stack>
+
+            {signedOutputUrl && (
+              <ToggleButtonGroup
+                size="small"
+                exclusive
+                value={mode}
+                onChange={(_, val) => {
+                  if (!val) return;
+                  outputVideoRef.current?.pause();
+                  pauseOtherClips(null);
+                  setPlaying(false);
+                  lastReportedTimeRef.current = 0;
+                  setTimelineTime(0);
+                  setMode(val);
+                }}
+              >
+                <ToggleButton value="edl">EDL Preview</ToggleButton>
+                <ToggleButton value="output">Final Render</ToggleButton>
+              </ToggleButtonGroup>
+            )}
+          </Stack>
+        )}
       </Box>
     </Box>
   );
