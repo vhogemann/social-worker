@@ -14,6 +14,8 @@ import TextField from "@mui/material/TextField";
 import ToggleButton from "@mui/material/ToggleButton";
 import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
+import { useTheme } from "@mui/material/styles";
+import useMediaQuery from "@mui/material/useMediaQuery";
 import type {
   UpdateVideoProjectRequest,
   UpdateVideoVersionRequest,
@@ -54,6 +56,8 @@ export const ProjectSettingsDialog: React.FC<ProjectSettingsDialogProps> = ({
   onClose,
   onSave,
 }) => {
+  const muiTheme = useTheme();
+  const isSmallScreen = useMediaQuery(muiTheme.breakpoints.down("sm"));
   const isEditingSecondaryVersion = Boolean(activeVersion && !activeVersion.isPrimary);
   const initialTitle = isEditingSecondaryVersion ? activeVersion!.title : project.title;
   const initialDescription = isEditingSecondaryVersion
@@ -181,6 +185,7 @@ export const ProjectSettingsDialog: React.FC<ProjectSettingsDialogProps> = ({
       onClose={saving ? undefined : onClose}
       maxWidth="sm"
       fullWidth
+      fullScreen={isSmallScreen}
       data-testid="project-settings-dialog"
     >
       <form onSubmit={handleSubmit}>
@@ -370,7 +375,7 @@ export const ProjectSettingsDialog: React.FC<ProjectSettingsDialogProps> = ({
             )}
           </Stack>
         </DialogContent>
-        <DialogActions>
+        <DialogActions sx={{ pb: "max(12px, env(safe-area-inset-bottom, 0px))", px: 2 }}>
           <Button onClick={onClose} disabled={saving}>
             Cancel
           </Button>

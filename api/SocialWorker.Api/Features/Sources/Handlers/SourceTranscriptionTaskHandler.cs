@@ -11,7 +11,7 @@ using SocialWorker.BackgroundTasks.Models;
 
 namespace SocialWorker.Api.Features.Sources.Handlers;
 
-public sealed record SourceTranscriptionPayload(Guid SourceId, Guid DraftId, string? MediaUrl = null);
+public sealed record SourceTranscriptionPayload(Guid SourceId, Guid DraftId, string? MediaUrl = null, bool Diarize = false);
 
 public sealed class SourceTranscriptionTaskHandler : BackgroundTaskHandlerBase<SourceTranscriptionPayload>
 {
@@ -56,7 +56,11 @@ public sealed class SourceTranscriptionTaskHandler : BackgroundTaskHandlerBase<S
 
         try
         {
-            var result = await _transcriber.ExtractAsync(videoUrl, $"{source.Id}.json", ct);
+            var result = await _transcriber.ExtractAsync(
+                videoUrl,
+                $"{source.Id}.json",
+                ct,
+                diarize: payload.Diarize ? true : null);
             if (!result.Success || string.IsNullOrWhiteSpace(result.TranscriptPath))
             {
                 source.ProcessingStatus = SourceProcessingStatus.Failed;

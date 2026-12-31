@@ -15,11 +15,20 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 from youtube_transcript_api import YouTubeTranscriptApi
 
+from diarization import (
+    assign_speakers_to_segments,
+    diarize_audio,
+    extract_speaker_ids,
+    format_diarized_transcript,
+    get_active_engine,
+)
+
 app = FastAPI(title="social-worker-transcriber")
 
 TRANSCRIPTS_DIR = Path(os.getenv("TRANSCRIPTS_DIR", "/transcripts"))
 VIDEOS_DIR = Path(os.getenv("VIDEOS_DIR", "/videos"))
 WHISPER_MODEL_NAME = os.getenv("WHISPER_MODEL", "base")
+YOUTUBE_DIARIZE_DEFAULT = os.getenv("YOUTUBE_DIARIZE_DEFAULT", "false").strip().lower() in {"1", "true", "yes"}
 SUMMARY_ENGINE = os.getenv("SUMMARY_ENGINE", "disabled").strip().lower()
 SUMMARY_URL = os.getenv("SUMMARY_URL", "").strip()
 SUMMARY_MODEL = os.getenv("SUMMARY_MODEL", "").strip()
@@ -40,12 +49,15 @@ _model_lock = threading.Lock()
 class HealthResponse(BaseModel):
     status: str
     whisperModel: str
+    diarizationEngine: str = "disabled"
 
 
 class ExtractTranscriptRequest(BaseModel):
     videoUrl: str = Field(min_length=1)
     outputPath: str = Field(min_length=1)
     language: Optional[str] = None
+    diarize: Optional[bool] = None
+    numSpeakers: Optional[int] = Field(default=None, ge=1, le=20)
 
 
 class TranscribeFileRequest(BaseModel):
@@ -53,6 +65,8 @@ class TranscribeFileRequest(BaseModel):
     outputPath: str = Field(min_length=1)
     language: Optional[str] = None
     wordTimestamps: bool = True
+    diarize: bool = True
+    numSpeakers: Optional[int] = Field(default=None, ge=1, le=20)
 
 
 class ExtractTranscriptResponse(BaseModel):
@@ -60,6 +74,7 @@ class ExtractTranscriptResponse(BaseModel):
     transcriptPath: Optional[str] = None
     duration: Optional[float] = None
     language: Optional[str] = None
+    speakers: Optional[list[str]] = None
     error: Optional[str] = None
 
 
@@ -77,7 +92,11 @@ class SummarizeResponse(BaseModel):
 @app.get("/health", response_model=HealthResponse)
 @app.post("/health", response_model=HealthResponse)
 def health() -> HealthResponse:
-    return HealthResponse(status="ok", whisperModel=WHISPER_MODEL_NAME)
+    return HealthResponse(
+        status="ok",
+        whisperModel=WHISPER_MODEL_NAME,
+        diarizationEngine=get_active_engine(),
+    )
 
 
 def _is_youtube_url(url: str) -> bool:
@@ -171,33 +190,62 @@ def extract_transcript(request: ExtractTranscriptRequest) -> ExtractTranscriptRe
             subtitle_result = None
             source_errors: list[str] = []
 
-            youtube_transcript, youtube_error = _fetch_youtube_transcript(request.videoUrl)
-            if youtube_transcript is not None:
-                transcript, detected_language = youtube_transcript
-                duration = None
-                payload = {
-                    "videoUrl": request.videoUrl,
-                    "language": detected_language,
-                    "duration": duration,
-                    "transcript": transcript,
-                    "segments": [],
-                }
-                output_path.parent.mkdir(parents=True, exist_ok=True)
-                output_path.write_text(json.dumps(payload, ensure_ascii=True, indent=2), encoding="utf-8")
+            diarization_enabled = get_active_engine() not in {"disabled", "none", "off", ""}
+            force_diarize = (
+                bool(request.diarize)
+                if request.diarize is not None
+                else YOUTUBE_DIARIZE_DEFAULT
+            ) and diarization_enabled
 
-                return ExtractTranscriptResponse(
-                    status="success",
-                    transcriptPath=str(output_path.relative_to(TRANSCRIPTS_DIR)),
-                    duration=duration,
-                    language=detected_language,
-                )
-            if youtube_error:
-                source_errors.append(youtube_error)
+            if not force_diarize:
+                youtube_transcript, youtube_error = _fetch_youtube_transcript(request.videoUrl)
+                if youtube_transcript is not None:
+                    transcript, detected_language = youtube_transcript
+                    duration = None
+                    payload = {
+                        "videoUrl": request.videoUrl,
+                        "language": detected_language,
+                        "duration": duration,
+                        "transcript": transcript,
+                        "segments": [],
+                    }
+                    output_path.parent.mkdir(parents=True, exist_ok=True)
+                    output_path.write_text(json.dumps(payload, ensure_ascii=True, indent=2), encoding="utf-8")
+
+                    return ExtractTranscriptResponse(
+                        status="success",
+                        transcriptPath=str(output_path.relative_to(TRANSCRIPTS_DIR)),
+                        duration=duration,
+                        language=detected_language,
+                    )
+                if youtube_error:
+                    source_errors.append(youtube_error)
 
             try:
                 audio_path = _download_audio(request.videoUrl, tmp_path)
             except Exception as audio_error:
                 source_errors.append(f"yt-dlp audio failed: {audio_error}")
+                if force_diarize:
+                    youtube_transcript, youtube_error = _fetch_youtube_transcript(request.videoUrl)
+                    if youtube_transcript is not None:
+                        transcript, detected_language = youtube_transcript
+                        payload = {
+                            "videoUrl": request.videoUrl,
+                            "language": detected_language,
+                            "duration": None,
+                            "transcript": transcript,
+                            "segments": [],
+                        }
+                        output_path.parent.mkdir(parents=True, exist_ok=True)
+                        output_path.write_text(json.dumps(payload, ensure_ascii=True, indent=2), encoding="utf-8")
+                        return ExtractTranscriptResponse(
+                            status="success",
+                            transcriptPath=str(output_path.relative_to(TRANSCRIPTS_DIR)),
+                            duration=None,
+                            language=detected_language,
+                        )
+                    if youtube_error:
+                        source_errors.append(youtube_error)
                 try:
                     subtitle_result = _download_subtitles(request.videoUrl, tmp_path)
                 except Exception as subtitle_error:
@@ -273,7 +321,14 @@ def extract_transcript(request: ExtractTranscriptRequest) -> ExtractTranscriptRe
             try:
                 model = _get_model()
                 use_fp16 = torch.cuda.is_available()
-                result = model.transcribe(str(audio_path), fp16=use_fp16, language=request.language, verbose=False)
+                with _model_lock:
+                    result = model.transcribe(
+                        str(audio_path),
+                        fp16=use_fp16,
+                        language=request.language,
+                        word_timestamps=diarization_enabled,
+                        verbose=False,
+                    )
             except Exception as whisper_error:
                 source_errors.append(f"whisper failed: {whisper_error}")
                 if is_yt:
@@ -299,7 +354,16 @@ def extract_transcript(request: ExtractTranscriptRequest) -> ExtractTranscriptRe
             transcript = (result.get("text") or "").strip()
             detected_language = result.get("language")
             duration = None
-            segments = result.get("segments") or []
+            raw_segments = result.get("segments") or []
+            segments = _normalize_segments(raw_segments)
+            speakers: list[str] = []
+            if diarization_enabled and (request.diarize is not False):
+                turns = diarize_audio(audio_path, num_speakers=request.numSpeakers)
+                if turns:
+                    segments = assign_speakers_to_segments(segments, turns)
+                    speakers = extract_speaker_ids(segments)
+                    if speakers:
+                        transcript = format_diarized_transcript(segments)
             if segments:
                 duration = float(segments[-1].get("end", 0.0))
 
@@ -309,6 +373,7 @@ def extract_transcript(request: ExtractTranscriptRequest) -> ExtractTranscriptRe
                 "duration": duration,
                 "transcript": transcript,
                 "segments": segments,
+                "speakers": speakers,
             }
             output_path.parent.mkdir(parents=True, exist_ok=True)
             output_path.write_text(json.dumps(payload, ensure_ascii=True, indent=2), encoding="utf-8")
@@ -318,6 +383,7 @@ def extract_transcript(request: ExtractTranscriptRequest) -> ExtractTranscriptRe
                 transcriptPath=str(output_path.relative_to(TRANSCRIPTS_DIR)),
                 duration=duration,
                 language=detected_language,
+                speakers=speakers or None,
             )
     except HTTPException:
         raise
@@ -346,6 +412,12 @@ def transcribe_file(request: TranscribeFileRequest) -> ExtractTranscriptResponse
         detected_language = result.get("language")
         raw_segments = result.get("segments") or []
         segments = _normalize_segments(raw_segments)
+        speakers: list[str] = []
+        if request.diarize and get_active_engine() not in {"disabled", "none", "off", ""}:
+            turns = diarize_audio(video_path, num_speakers=request.numSpeakers)
+            if turns:
+                segments = assign_speakers_to_segments(segments, turns)
+                speakers = extract_speaker_ids(segments)
         duration = float(segments[-1]["end"]) if segments else None
 
         payload = {
@@ -354,6 +426,7 @@ def transcribe_file(request: TranscribeFileRequest) -> ExtractTranscriptResponse
             "duration": duration,
             "transcript": transcript,
             "segments": segments,
+            "speakers": speakers,
         }
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_text(json.dumps(payload, ensure_ascii=True, indent=2), encoding="utf-8")
@@ -363,6 +436,7 @@ def transcribe_file(request: TranscribeFileRequest) -> ExtractTranscriptResponse
             transcriptPath=str(output_path.relative_to(TRANSCRIPTS_DIR)),
             duration=duration,
             language=detected_language,
+            speakers=speakers or None,
         )
     except HTTPException:
         raise

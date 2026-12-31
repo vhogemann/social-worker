@@ -148,6 +148,7 @@ export interface TranscriptWordDto {
   start: number;
   end: number;
   probability: number;
+  speaker?: string | null;
 }
 
 export interface TranscriptSegmentDto {
@@ -156,6 +157,7 @@ export interface TranscriptSegmentDto {
   end: number;
   text: string;
   words: TranscriptWordDto[];
+  speaker?: string | null;
 }
 
 export interface TranscriptDocumentDto {
@@ -164,6 +166,7 @@ export interface TranscriptDocumentDto {
   duration?: number | null;
   transcript: string;
   segments: TranscriptSegmentDto[];
+  speakers?: string[] | null;
 }
 
 export interface RetakeClusterHint {
@@ -341,6 +344,7 @@ export interface VideoProjectDetailDto {
   signedSubtitlesUrl?: string | null;
   activeVersionId?: string | null;
   versions?: VideoVersionSummaryDto[] | null;
+  speakerNames?: Record<string, string> | null;
 }
 
 export interface UploadSessionResponse {
@@ -1096,5 +1100,20 @@ export async function createVideoMotionGraphicAsset(
     }
   );
   if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to create motion graphic overlay"));
+  return res.json();
+}
+
+export async function updateVideoSpeakerNames(
+  projectId: string,
+  speakerNames: Record<string, string>
+): Promise<Record<string, string>> {
+  const res = await apiFetch(
+    `/api/videos/projects/${encodeURIComponent(projectId)}/speakers`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ speakerNames }),
+    }
+  );
+  if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to update speaker names"));
   return res.json();
 }

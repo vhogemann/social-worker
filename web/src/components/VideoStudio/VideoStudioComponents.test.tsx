@@ -1227,4 +1227,58 @@ describe("Video Studio UI Components", () => {
     expect(videoOverlay.src).toBe("https://example.test/lower-third.webm");
     expect(videoOverlay.muted).toBe(true);
   });
+
+  it("renders speaker badges, filters by speaker or custom name, and renames speakers in TranscriptPanel", async () => {
+    const onUpdateSpeakerNames = vi.fn().mockResolvedValue(undefined);
+    render(
+      <TranscriptPanel
+        edl={{
+          schemaVersion: 1,
+          aspectRatio: "16:9",
+          framingMode: "crop",
+          targetDurationSeconds: 60,
+          audio: { normalizeLoudness: true, targetLufs: -14, crossfadeMs: 25 },
+          jumpCutSmoothing: { enabled: false, alternatingZoomFactor: 1.05 },
+          segments: [{ id: "seg_01", sourceStart: 0, sourceEnd: 10 }],
+          overlays: [],
+        }}
+        retakeClusters={[]}
+        speakerNames={{ SPEAKER_00: "Victor", SPEAKER_01: "Ada" }}
+        transcript={{
+          transcript: "Intro line. Reply line.",
+          speakers: ["SPEAKER_00", "SPEAKER_01"],
+          segments: [
+            { id: 0, start: 0.0, end: 2.0, text: "Intro line.", words: [], speaker: "SPEAKER_00" },
+            { id: 1, start: 2.5, end: 5.0, text: "Reply line.", words: [], speaker: "SPEAKER_01" },
+          ],
+        }}
+        onSeekSource={vi.fn()}
+        onUpdateSpeakerNames={onUpdateSpeakerNames}
+      />
+    );
+
+    expect(screen.getByTestId("transcript-segment-speaker-0")).toHaveTextContent("Victor");
+    expect(screen.getByTestId("transcript-segment-speaker-1")).toHaveTextContent("Ada");
+
+    fireEvent.click(screen.getByTestId("transcript-speaker-filter-SPEAKER_01"));
+    expect(screen.queryByText("Intro line.")).not.toBeInTheDocument();
+    expect(screen.getByText("Reply line.")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("transcript-speaker-filter-all"));
+    fireEvent.change(screen.getByTestId("transcript-search-input"), { target: { value: "victor" } });
+    expect(screen.getByText("Intro line.")).toBeInTheDocument();
+    expect(screen.queryByText("Reply line.")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId("transcript-search-input"), { target: { value: "" } });
+    fireEvent.click(screen.getByTestId("transcript-rename-speakers-btn"));
+    fireEvent.change(screen.getByTestId("speaker-name-input-SPEAKER_01"), { target: { value: "Grace" } });
+    fireEvent.click(screen.getByTestId("speaker-names-save-btn"));
+
+    await waitFor(() => {
+      expect(onUpdateSpeakerNames).toHaveBeenCalledWith({
+        SPEAKER_00: "Victor",
+        SPEAKER_01: "Grace",
+      });
+    });
+  });
 });

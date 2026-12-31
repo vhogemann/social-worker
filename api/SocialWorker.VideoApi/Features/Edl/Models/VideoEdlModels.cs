@@ -220,21 +220,24 @@ public sealed record TranscriptWordDto(
     [property: JsonPropertyName("word")] string Word,
     [property: JsonPropertyName("start")] double Start,
     [property: JsonPropertyName("end")] double End,
-    [property: JsonPropertyName("probability")] double Probability);
+    [property: JsonPropertyName("probability")] double Probability,
+    [property: JsonPropertyName("speaker")] string? Speaker = null);
 
 public sealed record TranscriptSegmentDto(
     [property: JsonPropertyName("id")] int Id,
     [property: JsonPropertyName("start")] double Start,
     [property: JsonPropertyName("end")] double End,
     [property: JsonPropertyName("text")] string Text,
-    [property: JsonPropertyName("words")] List<TranscriptWordDto> Words);
+    [property: JsonPropertyName("words")] List<TranscriptWordDto> Words,
+    [property: JsonPropertyName("speaker")] string? Speaker = null);
 
 public sealed record TranscriptDocumentDto(
     [property: JsonPropertyName("filePath")] string? FilePath,
     [property: JsonPropertyName("language")] string? Language,
     [property: JsonPropertyName("duration")] double? Duration,
     [property: JsonPropertyName("transcript")] string Transcript,
-    [property: JsonPropertyName("segments")] List<TranscriptSegmentDto> Segments);
+    [property: JsonPropertyName("segments")] List<TranscriptSegmentDto> Segments,
+    [property: JsonPropertyName("speakers")] List<string>? Speakers = null);
 
 public sealed record RetakeClusterHint(
     double Start,

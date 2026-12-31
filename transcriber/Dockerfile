@@ -19,6 +19,7 @@ FROM base AS runtime
 COPY --from=deps /usr/local /usr/local
 
 COPY main.py /app/main.py
+COPY diarization.py /app/diarization.py
 
 EXPOSE 8000
 

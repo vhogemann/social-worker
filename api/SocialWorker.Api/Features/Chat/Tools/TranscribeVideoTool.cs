@@ -6,7 +6,7 @@ using SocialWorker.Api.Features.Sources;
 
 namespace SocialWorker.Api.Features.Chat.Tools;
 
-public sealed record TranscribeVideoArgs(string Url);
+public sealed record TranscribeVideoArgs(string Url, bool? Diarize = null, int? NumSpeakers = null);
 
 public sealed record TranscribeVideoResult(
     bool Success,
@@ -14,7 +14,8 @@ public sealed record TranscribeVideoResult(
     string? Transcript,
     double? Duration,
     string? Language,
-    string? Error = null) : IChatToolResult
+    string? Error = null,
+    System.Collections.Generic.IReadOnlyList<string>? Speakers = null) : IChatToolResult
 {
     public static implicit operator string(TranscribeVideoResult result) => result.ToDisplayText();
 
@@ -26,7 +27,8 @@ public sealed record TranscribeVideoResult(
         }
 
         var durationStr = Duration.HasValue ? $"{Duration.Value:F0}s" : "unknown duration";
-        return $"Video transcript ({Language ?? "unknown"}, {durationStr}):\n\n{Transcript}";
+        var speakerStr = Speakers is { Count: > 0 } ? $", {Speakers.Count} speakers" : string.Empty;
+        return $"Video transcript ({Language ?? "unknown"}, {durationStr}{speakerStr}):\n\n{Transcript}";
     }
 }
 
@@ -49,6 +51,14 @@ public sealed class TranscribeVideoTool : ChatToolBase<TranscribeVideoArgs, Tran
             "url": {
               "type": "string",
               "description": "The URL of the video to transcribe."
+            },
+            "diarize": {
+              "type": "boolean",
+              "description": "When true, download audio and run speaker diarization even if text-only YouTube captions exist."
+            },
+            "numSpeakers": {
+              "type": "integer",
+              "description": "Optional expected number of speakers (1-20) for speaker diarization."
             }
           },
           "required": ["url"]
@@ -63,7 +73,7 @@ public sealed class TranscribeVideoTool : ChatToolBase<TranscribeVideoArgs, Tran
         }
 
         var filename = $"transcribe_tool_{Guid.NewGuid():N}.json";
-        var result = await _transcriber.ExtractAsync(args.Url, filename, context.CancellationToken);
+        var result = await _transcriber.ExtractAsync(args.Url, filename, context.CancellationToken, args.Diarize, args.NumSpeakers);
         if (!result.Success || string.IsNullOrWhiteSpace(result.TranscriptPath))
         {
             return new TranscribeVideoResult(false, args.Url, null, null, null, result.Error ?? "Failed to extract transcript.");
@@ -75,6 +85,13 @@ public sealed class TranscribeVideoTool : ChatToolBase<TranscribeVideoArgs, Tran
             return new TranscribeVideoResult(false, args.Url, null, null, null, "Transcript file was empty or could not be parsed.");
         }
 
-        return new TranscribeVideoResult(true, args.Url, doc.Transcript, doc.Duration ?? result.Duration, doc.Language ?? result.Language);
+        return new TranscribeVideoResult(
+            true,
+            args.Url,
+            doc.Transcript,
+            doc.Duration ?? result.Duration,
+            doc.Language ?? result.Language,
+            null,
+            doc.Speakers ?? result.Speakers);
     }
 }

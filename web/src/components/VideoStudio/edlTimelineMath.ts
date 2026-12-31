@@ -632,6 +632,122 @@ export function updateSegmentInEdl(
   };
 }
 
+export function cutSourceRangeFromEdl(
+  edl: VideoEdl,
+  start: number,
+  end: number,
+  clipId?: string | null,
+  defaultClipId?: string | null
+): VideoEdl | null {
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start + 0.05) {
+    return null;
+  }
+
+  const roundTenths = (value: number) => Math.round(value * 10) / 10;
+  let maxNum = 0;
+  const existingIds = new Set<string>();
+  for (const seg of edl.segments) {
+    existingIds.add(seg.id);
+    const match = /^seg_(\d+)$/.exec(seg.id);
+    if (match) {
+      const parsed = Number.parseInt(match[1], 10);
+      if (Number.isFinite(parsed) && parsed > maxNum) {
+        maxNum = parsed;
+      }
+    }
+  }
+
+  const nextSegmentId = () => {
+    maxNum += 1;
+    let candidate = `seg_${String(maxNum).padStart(2, "0")}`;
+    while (existingIds.has(candidate)) {
+      maxNum += 1;
+      candidate = `seg_${String(maxNum).padStart(2, "0")}`;
+    }
+    existingIds.add(candidate);
+    return candidate;
+  };
+
+  let changed = false;
+  const nextSegments: VideoEdlSegment[] = [];
+
+  for (const seg of edl.segments) {
+    const segClipId = seg.clipId ?? defaultClipId ?? null;
+    const clipMatches = !clipId || segClipId === clipId;
+    if (!clipMatches || end <= seg.sourceStart + 0.05 || start >= seg.sourceEnd - 0.05) {
+      nextSegments.push(seg);
+      continue;
+    }
+
+    changed = true;
+    const coversAll = start <= seg.sourceStart + 0.05 && end >= seg.sourceEnd - 0.05;
+    if (coversAll) {
+      continue;
+    }
+
+    const strictlyInside = start > seg.sourceStart + 0.15 && end < seg.sourceEnd - 0.15;
+    if (strictlyInside) {
+      const leftEnd = roundTenths(start);
+      const rightStart = roundTenths(end);
+      const baseLabel = seg.label?.trim();
+      if (leftEnd - seg.sourceStart >= 0.15) {
+        nextSegments.push({
+          ...seg,
+          sourceEnd: leftEnd,
+          label: baseLabel ? `${baseLabel} (1)` : seg.label,
+        });
+      }
+      if (seg.sourceEnd - rightStart >= 0.15) {
+        nextSegments.push({
+          ...seg,
+          id: nextSegmentId(),
+          sourceStart: rightStart,
+          label: baseLabel ? `${baseLabel} (2)` : seg.label,
+        });
+      }
+      continue;
+    }
+
+    if (start <= seg.sourceStart + 0.05) {
+      const nextStart = roundTenths(end);
+      if (seg.sourceEnd - nextStart >= 0.15) {
+        nextSegments.push({ ...seg, sourceStart: nextStart });
+      }
+      continue;
+    }
+
+    const nextEnd = roundTenths(start);
+    if (nextEnd - seg.sourceStart >= 0.15) {
+      nextSegments.push({ ...seg, sourceEnd: nextEnd });
+    }
+  }
+
+  if (!changed || nextSegments.length === 0) {
+    return null;
+  }
+
+  const nextDuration = nextSegments.reduce((acc, s) => acc + Math.max(0, s.sourceEnd - s.sourceStart), 0);
+  const clampedOverlays = edl.overlays
+    .filter((o) => o.timelineStart < nextDuration - 0.1)
+    .map((o) => ({
+      ...o,
+      timelineEnd: Math.min(o.timelineEnd, nextDuration),
+    }));
+  const clampedTextOverlays = (edl.textOverlays ?? [])
+    .filter((t) => t.timelineStart < nextDuration - 0.1)
+    .map((t) => ({
+      ...t,
+      timelineEnd: Math.min(t.timelineEnd, nextDuration),
+    }));
+
+  return {
+    ...edl,
+    segments: nextSegments,
+    overlays: clampedOverlays,
+    textOverlays: clampedTextOverlays,
+  };
+}
+
 export interface TimelineTextOverlayBlock {
   overlay: VideoEdlTextOverlay;
   lane: number;

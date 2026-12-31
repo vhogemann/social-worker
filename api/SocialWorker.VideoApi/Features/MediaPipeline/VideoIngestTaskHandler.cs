@@ -154,7 +154,8 @@ public sealed class VideoIngestTaskHandler : BackgroundTaskHandlerBase<VideoInge
                 analyzeResult.AudioPath,
                 transcriptRelativePath,
                 project.Language,
-                WordTimestamps: true), ct);
+                WordTimestamps: true,
+                Diarize: true), ct);
 
             if (!string.Equals(transcribeResult.Status, "success", StringComparison.OrdinalIgnoreCase))
             {

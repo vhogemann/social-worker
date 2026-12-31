@@ -26,6 +26,7 @@ import LinkOutlinedIcon from "@mui/icons-material/LinkOutlined";
 import MoreHorizIcon from "@mui/icons-material/MoreHoriz";
 import MovieFilterOutlinedIcon from "@mui/icons-material/MovieFilterOutlined";
 import QueuePlayNextOutlinedIcon from "@mui/icons-material/QueuePlayNextOutlined";
+import SmartphoneOutlinedIcon from "@mui/icons-material/SmartphoneOutlined";
 import TuneOutlinedIcon from "@mui/icons-material/TuneOutlined";
 import UploadFileOutlinedIcon from "@mui/icons-material/UploadFileOutlined";
 import VideocamOutlinedIcon from "@mui/icons-material/VideocamOutlined";
@@ -78,6 +79,7 @@ export interface StudioTopBarProps {
   onOpenSettings: () => void;
   onRebuildBaseline: () => void;
   onToggleRightPane: () => void;
+  onSwitchToMobile?: () => void;
 }
 
 export const StudioTopBar: React.FC<StudioTopBarProps> = ({
@@ -120,6 +122,7 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
   onRender,
   onOpenSettings,
   onRebuildBaseline,
+  onSwitchToMobile,
 }) => {
   const { mode, toggleColorMode } = useColorMode();
   const [versionMenuAnchor, setVersionMenuAnchor] = useState<HTMLElement | null>(null);
@@ -589,6 +592,20 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
             </ListItemIcon>
             <ListItemText primary={mode === "dark" ? "Light Mode" : "Dark Mode"} />
           </MenuItem>
+          {onSwitchToMobile && (
+            <MenuItem
+              onClick={() => {
+                setMoreMenuAnchor(null);
+                onSwitchToMobile();
+              }}
+              data-testid="studio-switch-mobile-item"
+            >
+              <ListItemIcon>
+                <SmartphoneOutlinedIcon fontSize="small" />
+              </ListItemIcon>
+              <ListItemText primary="Switch to Mobile Studio" />
+            </MenuItem>
+          )}
         </Menu>
       </Stack>
 

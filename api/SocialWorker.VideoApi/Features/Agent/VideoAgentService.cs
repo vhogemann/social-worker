@@ -421,6 +421,7 @@ public sealed class VideoAgentService : IVideoAgentService
         sb.AppendLine("10. Multi-version Shorts & spin-offs: use `list_video_versions`, `create_video_version`, `update_video_version`, and `delete_video_version` to spin off new versions (e.g., 9:16 vertical Shorts from a 16:9 Main Edit) without modifying the Main Edit. Unless the user explicitly commands immediate creation (e.g. 'create 3 shorts right now'), first pitch 3-5 candidate self-contained moments (hook, topic, and estimated 25-55s timestamp range) via `ask_user_questions` with `multiSelect: true`, then call `create_video_version` once per confirmed short with `aspectRatio: '9:16'`, `kind: 'Short'`, `enableWordHighlightCaptions: true`, tight `segments` or `sourceTimelineStart`/`sourceTimelineEnd`, and a concise `initialAssistantNote` describing the hook.");
         sb.AppendLine("11. If the creator has ambiguous preferences (e.g., which retake style, sections to cut to hit target duration, clip narrative order, caption style, or overlay layout), call `ask_user_questions` with concise tap-friendly options.");
         sb.AppendLine("12. Never trigger FFmpeg directly; call `propose_render` once the edit is ready so the creator can confirm.");
+        sb.AppendLine("13. When transcript segments include speaker labels (e.g. `Speaker 1` or custom names), use them for speaker-aware edits such as cutting a specific speaker, isolating answers, or placing animated lower thirds when a new speaker first appears.");
         sb.AppendLine();
         sb.AppendLine(VideoOverlayLayoutGuide.BuildPromptLayoutGuide(version.AspectRatio));
 
@@ -444,6 +445,7 @@ public sealed class VideoAgentService : IVideoAgentService
             }
         }
 
+        var speakerNames = project.GetSpeakerNames();
         var orderedClips = project.SourceClips.OrderBy(c => c.ClipIndex).ToList();
         if (orderedClips.Count > 0)
         {
@@ -484,7 +486,9 @@ public sealed class VideoAgentService : IVideoAgentService
                 var written = 0;
                 foreach (var seg in clipTranscript.Segments)
                 {
-                    var line = $"[{seg.Id} | {seg.Start:F2}-{seg.End:F2}] {seg.Text.Trim()}";
+                    var speakerLabel = VideoSpeakerHelper.ResolveDisplayName(seg.Speaker, speakerNames);
+                    var speakerTag = string.IsNullOrWhiteSpace(speakerLabel) ? string.Empty : $" | {speakerLabel}";
+                    var line = $"[{seg.Id} | {seg.Start:F2}-{seg.End:F2}{speakerTag}] {seg.Text.Trim()}";
                     if (written + line.Length > perClipBudget)
                     {
                         sb.AppendLine("...(clip transcript truncated; call get_video_state if needed)...");
@@ -517,7 +521,9 @@ public sealed class VideoAgentService : IVideoAgentService
                 var transcriptLength = 0;
                 foreach (var seg in transcript.Segments)
                 {
-                    var line = $"[{seg.Id} | {seg.Start:F2}-{seg.End:F2}] {seg.Text.Trim()}";
+                    var speakerLabel = VideoSpeakerHelper.ResolveDisplayName(seg.Speaker, speakerNames);
+                    var speakerTag = string.IsNullOrWhiteSpace(speakerLabel) ? string.Empty : $" | {speakerLabel}";
+                    var line = $"[{seg.Id} | {seg.Start:F2}-{seg.End:F2}{speakerTag}] {seg.Text.Trim()}";
                     if (transcriptLength + line.Length > MaxTranscriptPromptChars)
                     {
                         sb.AppendLine("...(transcript truncated; call get_video_state if needed)...");

@@ -50,6 +50,7 @@ public class VideoStudioDbContext : DbContext, IBackgroundTaskDbContext
             e.Property(x => x.WaveformPeaksJson).HasColumnType("text");
             e.Property(x => x.CurrentEdlJson).HasColumnType("text");
             e.Property(x => x.TagsJson).HasColumnType("text");
+            e.Property(x => x.SpeakerNamesJson).HasColumnType("text");
             e.Property(x => x.AgentMessagesJson).HasColumnType("text");
             e.Property(x => x.PendingQuestionsJson).HasColumnType("text");
             e.HasIndex(x => new { x.UserId, x.CreatedAt });

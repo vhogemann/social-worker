@@ -135,6 +135,10 @@ services:
       TRANSCRIPTS_DIR: /transcripts
       VIDEOS_DIR: /videos
       WHISPER_MODEL: ${TRANSCRIBER__WhisperModel:-base}
+      DIARIZATION_ENGINE: ${TRANSCRIBER__DiarizationEngine:-sherpa}
+      YOUTUBE_DIARIZE_DEFAULT: ${TRANSCRIBER__YouTubeDiarizeDefault:-false}
+      DIARIZATION_CLUSTER_THRESHOLD: ${TRANSCRIBER__DiarizationClusterThreshold:-0.55}
+      HF_TOKEN: ${HF_TOKEN:-}
       SUMMARY_ENGINE: ${TRANSCRIBER__SummaryEngine:-disabled}
       SUMMARY_URL: ${TRANSCRIBER__SummaryUrl:-}
       SUMMARY_MODEL: ${TRANSCRIBER__SummaryModel:-}
@@ -309,6 +313,7 @@ services:
     working_dir: /app
     volumes:
       - ./transcriber/main.py:/app/main.py:ro
+      - ./transcriber/diarization.py:/app/diarization.py:ro
       - ./transcriber/tests:/app/tests:ro
     command: ["python", "-m", "unittest", "discover", "-s", "tests", "-v"]
     profiles:

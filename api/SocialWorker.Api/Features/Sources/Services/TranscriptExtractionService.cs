@@ -1,22 +1,42 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Options;
 
 namespace SocialWorker.Api.Features.Sources;
 
-public sealed record TranscriptExtractionResult(bool Success, string? TranscriptPath, double? Duration, string? Language, string? Error);
+public sealed record TranscriptExtractionResult(
+    bool Success,
+    string? TranscriptPath,
+    double? Duration,
+    string? Language,
+    string? Error,
+    IReadOnlyList<string>? Speakers = null);
 
-public sealed record TranscriptDocument(string? VideoUrl, string? Language, double? Duration, string? Transcript);
+public sealed record TranscriptDocument(
+    string? VideoUrl,
+    string? Language,
+    double? Duration,
+    string? Transcript,
+    IReadOnlyList<string>? Speakers = null);
 
 public interface ITranscriptExtractionService
 {
     Task<bool> HealthAsync(CancellationToken ct);
     Task<TranscriptExtractionResult> ExtractAsync(string videoUrl, string outputPath, CancellationToken ct);
+    Task<TranscriptExtractionResult> ExtractAsync(
+        string videoUrl,
+        string outputPath,
+        CancellationToken ct,
+        bool? diarize,
+        int? numSpeakers = null)
+        => ExtractAsync(videoUrl, outputPath, ct);
     Task<TranscriptDocument?> ReadTranscriptAsync(string transcriptPath, CancellationToken ct);
 }
 
@@ -39,13 +59,21 @@ public sealed class TranscriptExtractionService : ITranscriptExtractionService
         return response.IsSuccessStatusCode;
     }
 
-    public async Task<TranscriptExtractionResult> ExtractAsync(string videoUrl, string outputPath, CancellationToken ct)
+    public Task<TranscriptExtractionResult> ExtractAsync(
+        string videoUrl,
+        string outputPath,
+        CancellationToken ct)
+        => ExtractAsync(videoUrl, outputPath, ct, diarize: null, numSpeakers: null);
+
+    public async Task<TranscriptExtractionResult> ExtractAsync(
+        string videoUrl,
+        string outputPath,
+        CancellationToken ct,
+        bool? diarize,
+        int? numSpeakers = null)
     {
-        using var response = await _httpClient.PostAsJsonAsync("/extract-transcript", new
-        {
-            videoUrl,
-            outputPath,
-        }, ct);
+        var requestBody = new TranscriptExtractionRequest(videoUrl, outputPath, diarize, numSpeakers);
+        using var response = await _httpClient.PostAsJsonAsync("/extract-transcript", requestBody, JsonOptions, ct);
 
         response.EnsureSuccessStatusCode();
 
@@ -57,7 +85,8 @@ public sealed class TranscriptExtractionService : ITranscriptExtractionService
             payload.TranscriptPath,
             payload.Duration,
             payload.Language,
-            payload.Error);
+            payload.Error,
+            payload.Speakers);
     }
 
     public async Task<TranscriptDocument?> ReadTranscriptAsync(string transcriptPath, CancellationToken ct)
@@ -72,5 +101,17 @@ public sealed class TranscriptExtractionService : ITranscriptExtractionService
         return JsonSerializer.Deserialize<TranscriptDocument>(json, JsonOptions);
     }
 
-    private sealed record TranscriptExtractionResponse(string Status, string? TranscriptPath, double? Duration, string? Language, string? Error);
+    private sealed record TranscriptExtractionRequest(
+        string VideoUrl,
+        string OutputPath,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Diarize,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? NumSpeakers);
+
+    private sealed record TranscriptExtractionResponse(
+        string Status,
+        string? TranscriptPath,
+        double? Duration,
+        string? Language,
+        string? Error,
+        IReadOnlyList<string>? Speakers = null);
 }

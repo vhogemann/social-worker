@@ -4,6 +4,7 @@ import {
   addOverlayToEdl,
   addTextOverlayToEdl,
   buildTimelineSegments,
+  cutSourceRangeFromEdl,
   extractSegmentWaveformPeaks,
   formatTimecode,
   getActiveOverlays,
@@ -274,5 +275,43 @@ describe("edlTimelineMath", () => {
     expect(updatedSeg?.framingMode).toBe("blur_pad");
     expect(getEditedDuration(updated)).toBeCloseTo(9.0, 2);
     expect(updated.overlays.map((o) => o.id)).toEqual(["ov_01"]);
+  });
+
+  it("cuts source ranges cleanly from the EDL with middle split, head/tail trims, clip isolation, and last-segment guard", () => {
+    const midCut = cutSourceRangeFromEdl(sampleEdl, 2.5, 4.0);
+    expect(midCut).not.toBeNull();
+    expect(midCut!.segments).toEqual([
+      expect.objectContaining({ id: "seg_01", sourceStart: 1.0, sourceEnd: 2.5 }),
+      expect.objectContaining({ id: "seg_03", sourceStart: 4.0, sourceEnd: 6.0 }),
+      expect.objectContaining({ id: "seg_02", sourceStart: 10.0, sourceEnd: 20.0 }),
+    ]);
+
+    const headCut = cutSourceRangeFromEdl(sampleEdl, 0.5, 2.5);
+    expect(headCut).not.toBeNull();
+    expect(headCut!.segments[0]).toMatchObject({ id: "seg_01", sourceStart: 2.5, sourceEnd: 6.0 });
+
+    const tailCut = cutSourceRangeFromEdl(sampleEdl, 16.0, 21.0);
+    expect(tailCut).not.toBeNull();
+    expect(tailCut!.segments[1]).toMatchObject({ id: "seg_02", sourceStart: 10.0, sourceEnd: 16.0 });
+    expect(tailCut!.overlays[0].timelineEnd).toBeLessThanOrEqual(getEditedDuration(tailCut));
+
+    const multiClipEdl: VideoEdl = {
+      ...sampleEdl,
+      segments: [
+        { id: "seg_01", clipId: "clip-a", sourceStart: 0, sourceEnd: 10 },
+        { id: "seg_02", clipId: "clip-b", sourceStart: 0, sourceEnd: 10 },
+      ],
+    };
+    const clipCut = cutSourceRangeFromEdl(multiClipEdl, 0, 10, "clip-b", "clip-a");
+    expect(clipCut).not.toBeNull();
+    expect(clipCut!.segments.map((s) => s.id)).toEqual(["seg_01"]);
+
+    const singleSeg: VideoEdl = {
+      ...sampleEdl,
+      segments: [{ id: "seg_01", sourceStart: 0, sourceEnd: 5 }],
+    };
+    expect(cutSourceRangeFromEdl(singleSeg, 0, 5)).toBeNull();
+    expect(cutSourceRangeFromEdl(sampleEdl, 30, 35)).toBeNull();
+    expect(cutSourceRangeFromEdl(sampleEdl, 4, 4.01)).toBeNull();
   });
 });

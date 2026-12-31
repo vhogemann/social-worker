@@ -103,6 +103,22 @@ public static class VideoStudioEndpoints
             return ToHttpResult(result);
         });
 
+        authed.MapPatch("/projects/{id:guid}/speakers", async (
+            HttpContext httpContext,
+            Guid id,
+            UpdateSpeakerNamesRequest request,
+            IVideoProjectService service,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.User.TryGetUserId(out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = await service.UpdateSpeakerNamesAsync(userId, id, request, ct);
+            return ToHttpResult(result);
+        });
+
         authed.MapDelete("/projects/{id:guid}", async (
             HttpContext httpContext,
             Guid id,

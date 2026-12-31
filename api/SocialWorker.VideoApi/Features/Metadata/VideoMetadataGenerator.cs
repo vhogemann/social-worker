@@ -5,6 +5,7 @@ using SocialWorker.AgentCore.Llm;
 using SocialWorker.VideoApi.Data.Entities;
 using SocialWorker.VideoApi.Features.Agent;
 using SocialWorker.VideoApi.Features.Edl.Models;
+using SocialWorker.VideoApi.Features.Projects;
 
 namespace SocialWorker.VideoApi.Features.Metadata;
 
@@ -46,7 +47,10 @@ public sealed class VideoMetadataGenerator : IVideoMetadataGenerator
             return null;
         }
 
-        var transcriptExcerpt = BuildTranscriptExcerpt(context.TranscriptText, context.TranscriptSegments);
+        var transcriptExcerpt = BuildTranscriptExcerpt(
+            context.TranscriptText,
+            context.TranscriptSegments,
+            context.Project.GetSpeakerNames());
         if (string.IsNullOrWhiteSpace(transcriptExcerpt))
         {
             return null;
@@ -158,7 +162,8 @@ public sealed class VideoMetadataGenerator : IVideoMetadataGenerator
 
     private static string BuildTranscriptExcerpt(
         string transcriptText,
-        IReadOnlyList<TranscriptSegmentDto> segments)
+        IReadOnlyList<TranscriptSegmentDto> segments,
+        IReadOnlyDictionary<string, string>? speakerNames = null)
     {
         if (segments.Count > 0)
         {
@@ -171,7 +176,9 @@ public sealed class VideoMetadataGenerator : IVideoMetadataGenerator
                     continue;
                 }
 
-                var formatted = $"[{FormatTimestamp(seg.Start)}] {lineText}";
+                var speakerLabel = VideoSpeakerHelper.ResolveDisplayName(seg.Speaker, speakerNames);
+                var speakerTag = string.IsNullOrWhiteSpace(speakerLabel) ? string.Empty : $" | {speakerLabel}";
+                var formatted = $"[{FormatTimestamp(seg.Start)}{speakerTag}] {lineText}";
                 if (sb.Length + formatted.Length + 1 > MaxTranscriptChars)
                 {
                     break;

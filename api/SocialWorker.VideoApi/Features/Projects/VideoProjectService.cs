@@ -23,6 +23,8 @@ public interface IVideoProjectService
     Task<VideoOperationResult<VideoProjectSummaryDto>> UpdateMetadataAsync(Guid userId, Guid projectId, UpdateVideoProjectRequest request, CancellationToken ct = default);
     Task<VideoOperationResult<RegenerateVideoMetadataResponse>> RegenerateMetadataAsync(Guid userId, Guid projectId, Guid? versionId, RegenerateVideoMetadataRequest request, CancellationToken ct = default)
         => Task.FromResult(VideoOperationResult<RegenerateVideoMetadataResponse>.Fail("Metadata regeneration is not supported."));
+    Task<VideoOperationResult<IReadOnlyDictionary<string, string>>> UpdateSpeakerNamesAsync(Guid userId, Guid projectId, UpdateSpeakerNamesRequest request, CancellationToken ct = default)
+        => Task.FromResult(VideoOperationResult<IReadOnlyDictionary<string, string>>.Fail("Speaker naming is not supported."));
     Task<VideoOperationResult<bool>> DeleteAsync(Guid userId, Guid projectId, CancellationToken ct = default);
     Task<VideoOperationResult<VideoEdlRevisionDto>> UpdateEdlAsync(Guid userId, Guid projectId, UpdateEdlRequest request, CancellationToken ct = default);
     Task<VideoOperationResult<VideoEdlRevisionDto>> RestoreRevisionAsync(Guid userId, Guid projectId, int revisionNumber, CancellationToken ct = default);
@@ -265,7 +267,28 @@ public sealed class VideoProjectService : IVideoProjectService
             sourceClips,
             signedSubtitlesUrl,
             activeVersion.Id,
-            versionDtos));
+            versionDtos,
+            project.GetSpeakerNames()));
+    }
+
+    public async Task<VideoOperationResult<IReadOnlyDictionary<string, string>>> UpdateSpeakerNamesAsync(
+        Guid userId,
+        Guid projectId,
+        UpdateSpeakerNamesRequest request,
+        CancellationToken ct = default)
+    {
+        var project = await _db.VideoProjects
+            .FirstOrDefaultAsync(p => p.Id == projectId && p.UserId == userId, ct);
+
+        if (project is null)
+        {
+            return VideoOperationResult<IReadOnlyDictionary<string, string>>.NotFound("Video project not found.");
+        }
+
+        project.UpdateSpeakerNames(request.SpeakerNames);
+        await _db.SaveChangesAsync(ct);
+
+        return VideoOperationResult<IReadOnlyDictionary<string, string>>.Ok(project.GetSpeakerNames());
     }
 
     public async Task<VideoOperationResult<VideoProjectSummaryDto>> UpdateMetadataAsync(

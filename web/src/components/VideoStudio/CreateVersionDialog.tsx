@@ -19,6 +19,8 @@ import TextField from "@mui/material/TextField";
 import ToggleButton from "@mui/material/ToggleButton";
 import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
+import { useTheme } from "@mui/material/styles";
+import useMediaQuery from "@mui/material/useMediaQuery";
 import type {
   CreateVideoVersionRequest,
   VideoAspectRatio,
@@ -61,6 +63,8 @@ export const CreateVersionDialog: React.FC<CreateVersionDialogProps> = ({
   onClose,
   onCreate,
 }) => {
+  const muiTheme = useTheme();
+  const isSmallScreen = useMediaQuery(muiTheme.breakpoints.down("sm"));
   const [title, setTitle] = useState("");
   const [kind, setKind] = useState<VideoVersionKind>("Short");
   const [sourceVersionId, setSourceVersionId] = useState<string>("");
@@ -188,6 +192,7 @@ export const CreateVersionDialog: React.FC<CreateVersionDialogProps> = ({
       onClose={creating ? undefined : onClose}
       maxWidth="sm"
       fullWidth
+      fullScreen={isSmallScreen}
       data-testid="create-version-dialog"
     >
       <form onSubmit={handleSubmit}>
@@ -479,7 +484,7 @@ export const CreateVersionDialog: React.FC<CreateVersionDialogProps> = ({
             </Stack>
           </Stack>
         </DialogContent>
-        <DialogActions>
+        <DialogActions sx={{ pb: "max(12px, env(safe-area-inset-bottom, 0px))", px: 2 }}>
           <Button onClick={onClose} disabled={creating}>
             Cancel
           </Button>

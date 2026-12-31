@@ -18,6 +18,8 @@ import TextField from "@mui/material/TextField";
 import ToggleButton from "@mui/material/ToggleButton";
 import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
+import { useTheme } from "@mui/material/styles";
+import useMediaQuery from "@mui/material/useMediaQuery";
 import {
   createVideoMotionGraphicAsset,
   listMotionPresets,
@@ -46,6 +48,8 @@ export const AddMotionGraphicDialog: React.FC<AddMotionGraphicDialogProps> = ({
   onClose,
   onCreated,
 }) => {
+  const muiTheme = useTheme();
+  const isSmallScreen = useMediaQuery(muiTheme.breakpoints.down("sm"));
   const [presets, setPresets] = useState<MotionPresetDto[]>([]);
   const [loadingPresets, setLoadingPresets] = useState(false);
   const [selectedPresetId, setSelectedPresetId] = useState<string>("");
@@ -188,6 +192,7 @@ export const AddMotionGraphicDialog: React.FC<AddMotionGraphicDialogProps> = ({
       onClose={submitting ? undefined : onClose}
       maxWidth="sm"
       fullWidth
+      fullScreen={isSmallScreen}
       data-testid="add-motion-graphic-dialog"
     >
       <form onSubmit={handleSubmit}>
@@ -350,7 +355,7 @@ export const AddMotionGraphicDialog: React.FC<AddMotionGraphicDialogProps> = ({
             )}
           </Stack>
         </DialogContent>
-        <DialogActions>
+        <DialogActions sx={{ pb: "max(12px, env(safe-area-inset-bottom, 0px))", px: 2 }}>
           <Button onClick={onClose} disabled={submitting}>
             Cancel
           </Button>

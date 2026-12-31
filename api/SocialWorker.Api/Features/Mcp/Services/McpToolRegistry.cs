@@ -1132,7 +1132,9 @@ public sealed class McpToolRegistry : IMcpToolProvider
             {
                 "type": "object",
                 "properties": {
-                    "url": { "type": "string", "description": "URL of the video to transcribe." }
+                    "url": { "type": "string", "description": "URL of the video to transcribe." },
+                    "diarize": { "type": "boolean", "description": "When true, download audio and run speaker diarization even if text-only YouTube captions exist." },
+                    "numSpeakers": { "type": "integer", "description": "Optional expected number of speakers (1-20) for speaker diarization." }
                 },
                 "required": ["url"]
             }
@@ -5790,6 +5792,12 @@ public sealed class McpToolRegistry : IMcpToolProvider
             return TextError("url is required (video URL to transcribe).");
 
         var url = uProp.GetString()!;
+        bool? diarize = args.TryGetProperty("diarize", out var dProp) && (dProp.ValueKind == JsonValueKind.True || dProp.ValueKind == JsonValueKind.False)
+            ? dProp.GetBoolean()
+            : null;
+        int? numSpeakers = args.TryGetProperty("numSpeakers", out var nProp) && nProp.ValueKind == JsonValueKind.Number && nProp.TryGetInt32(out var parsedNum)
+            ? parsedNum
+            : null;
         var transcriber = ResolveTranscriber();
         if (transcriber == null)
             return TextError("Transcriber service is not configured.");
@@ -5797,7 +5805,7 @@ public sealed class McpToolRegistry : IMcpToolProvider
         try
         {
             var filename = $"mcp_transcribe_{Guid.NewGuid():N}.json";
-            var result = await transcriber.ExtractAsync(url, filename, ct);
+            var result = await transcriber.ExtractAsync(url, filename, ct, diarize, numSpeakers);
             if (!result.Success || string.IsNullOrWhiteSpace(result.TranscriptPath))
                 return TextError($"Transcription failed: {result.Error ?? "Failed to extract transcript."}");
 
@@ -5811,7 +5819,8 @@ public sealed class McpToolRegistry : IMcpToolProvider
                 videoUrl = url,
                 transcript = doc.Transcript,
                 durationSeconds = doc.Duration ?? result.Duration,
-                language = doc.Language ?? result.Language
+                language = doc.Language ?? result.Language,
+                speakers = doc.Speakers ?? result.Speakers
             }, JsonOptions));
         }
         catch (Exception ex)

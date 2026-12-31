@@ -5,3 +5,4 @@ openai-whisper==20250625
 requests==2.32.4
 youtube-transcript-api==1.2.2
 httpx==0.28.1
+sherpa-onnx>=1.10.0,<2.0.0

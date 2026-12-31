@@ -8,6 +8,7 @@ This document details the architecture, audio ingestion pipeline, rate-limiting 
 
 - **Runtime**: Python 3.11 with FastAPI and Uvicorn.
 - **Speech-to-Text**: `openai-whisper` (PyTorch) with GPU acceleration or CPU fallback.
+- **Speaker Diarization**: `sherpa-onnx` (`OfflineSpeakerDiarization` default, zero-token ONNX models cached under `/root/.cache/whisper/diarization`) with optional `pyannote.audio` (`DIARIZATION_ENGINE=pyannote` + `HF_TOKEN`).
 - **Media Download**: `yt-dlp` for video extraction and `requests` for direct CDN streams.
 - **Captions & Subtitles**: `youtube-transcript-api` with paced request scheduling.
 - **Audio Processing**: `ffmpeg` (system package inside Docker image).
@@ -18,8 +19,9 @@ This document details the architecture, audio ingestion pipeline, rate-limiting 
 transcriber/
 ├── Dockerfile                         # Python 3.11 slim image + ffmpeg + Whisper cache
 ├── main.py                            # FastAPI application and audio processing logic
+├── diarization.py                     # Pluggable speaker diarization (sherpa-onnx / pyannote)
 ├── requirements.txt                   # Pinned Python dependencies
-│   └── tests/                             # Unit & integration tests (test_transcribe_file.py, test_whisper_local_integration.py)
+└── tests/                             # Unit & integration tests (test_transcribe_file.py, test_diarization.py, test_whisper_local_integration.py)
 ```
 
 ### 1. Ingestion Pipeline (`POST /extract-transcript`)
@@ -54,7 +56,8 @@ Returns service availability and loaded Whisper model name:
 ```json
 {
   "status": "ok",
-  "whisperModel": "base"
+  "whisperModel": "base",
+  "diarizationEngine": "sherpa"
 }
 ```
 
@@ -96,6 +99,12 @@ Persists JSON with segment `words: [{ word, start, end, probability }]` under `T
 | :--- | :--- | :--- |
 | `TRANSCRIPTS_DIR` | `/transcripts` | Directory where generated transcripts are persisted |
 | `WHISPER_MODEL` | `base` | Whisper model name (`tiny`, `base`, `small`, `medium`, `large`) |
+| `DIARIZATION_ENGINE` | `sherpa` | Speaker diarization backend (`sherpa`, `pyannote`, `disabled`) |
+| `DIARIZATION_CACHE_DIR` | `/root/.cache/whisper/diarization` | Cache directory for `sherpa-onnx` diarization models |
+| `DIARIZATION_CLUSTER_THRESHOLD` | `0.55` | Clustering sensitivity when `numSpeakers` is omitted |
+| `YOUTUBE_DIARIZE_DEFAULT` | `false` | Force audio download + diarization on `/extract-transcript` when `diarize` is omitted |
+| `PYANNOTE_MODEL` | `pyannote/speaker-diarization-community-1` | Hugging Face pipeline ID when `DIARIZATION_ENGINE=pyannote` |
+| `HF_TOKEN` | empty | Required only when `DIARIZATION_ENGINE=pyannote` |
 | `SUMMARY_ENGINE` | `disabled` | Summarization engine mode (`disabled`, `openai`, `local`) |
 | `SUMMARY_URL` | empty | API endpoint for summarization LLM |
 | `YOUTUBE_REQUEST_DELAY_SECONDS` | `2.0` | Minimum delay between YouTube transcript requests |

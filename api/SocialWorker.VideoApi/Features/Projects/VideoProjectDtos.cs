@@ -40,6 +40,9 @@ public sealed record RebuildBaselineRequest(
 public sealed record UpdateVideoClipRequest(
     string Title);
 
+public sealed record UpdateSpeakerNamesRequest(
+    Dictionary<string, string> SpeakerNames);
+
 public sealed record RenderQueuedResponse(
     Guid TaskId,
     VideoProjectSummaryDto Project);
@@ -200,7 +203,8 @@ public sealed record VideoProjectDetailDto(
     IReadOnlyList<VideoSourceClipDto>? SourceClips = null,
     string? SignedSubtitlesUrl = null,
     Guid? ActiveVersionId = null,
-    IReadOnlyList<VideoVersionSummaryDto>? Versions = null);
+    IReadOnlyList<VideoVersionSummaryDto>? Versions = null,
+    IReadOnlyDictionary<string, string>? SpeakerNames = null);
 
 public sealed record VideoPackageAssetDto(
     Guid AssetId,

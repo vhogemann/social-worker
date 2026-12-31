@@ -67,6 +67,7 @@ public sealed class VideoPackageBuilder : IVideoPackageBuilder
         CancellationToken ct = default)
     {
         var transcript = await LoadTranscriptAsync(project, ct);
+        var speakerNames = project.GetSpeakerNames();
         var activeEdlJson = version?.CurrentEdlJson ?? project.CurrentEdlJson;
         var edl = TryDeserializeEdl(activeEdlJson);
 
@@ -104,7 +105,7 @@ public sealed class VideoPackageBuilder : IVideoPackageBuilder
                                     var text = line.Text.Trim();
                                     if (!string.IsNullOrEmpty(text))
                                     {
-                                        orderedTexts.Add(text);
+                                        orderedTexts.Add(VideoSpeakerHelper.FormatPrefixedLine(text, line.Speaker, speakerNames));
                                     }
                                     var offsetStart = Math.Max(0, line.Start - seg.SourceStart);
                                     var offsetEnd = Math.Min(segDur, line.End - seg.SourceStart);
@@ -113,7 +114,8 @@ public sealed class VideoPackageBuilder : IVideoPackageBuilder
                                         Math.Round(timelineCursor + offsetStart, 3),
                                         Math.Round(timelineCursor + Math.Max(offsetStart, offsetEnd), 3),
                                         line.Text,
-                                        line.Words));
+                                        line.Words,
+                                        line.Speaker));
                                 }
                             }
                         }
@@ -123,12 +125,19 @@ public sealed class VideoPackageBuilder : IVideoPackageBuilder
 
                     if (orderedTexts.Count > 0 || (version is not null && !version.IsPrimary))
                     {
+                        var combinedSpeakers = orderedSegments
+                            .Select(s => s.Speaker)
+                            .Where(s => !string.IsNullOrWhiteSpace(s))
+                            .Select(s => s!)
+                            .Distinct()
+                            .ToList();
                         transcript = new TranscriptDocumentDto(
                             project.TranscriptPath,
                             clipTranscripts.Values.Select(d => d.Language).FirstOrDefault(l => !string.IsNullOrWhiteSpace(l)),
                             Math.Round(timelineCursor, 3),
                             string.Join(" ", orderedTexts),
-                            orderedSegments);
+                            orderedSegments,
+                            combinedSpeakers.Count > 0 ? combinedSpeakers : null);
                     }
                 }
                 else
@@ -143,7 +152,18 @@ public sealed class VideoPackageBuilder : IVideoPackageBuilder
                             continue;
                         }
 
-                        if (!string.IsNullOrWhiteSpace(clipDoc.Transcript))
+                        if (clipDoc.Segments.Any(s => !string.IsNullOrWhiteSpace(s.Speaker)))
+                        {
+                            foreach (var line in clipDoc.Segments)
+                            {
+                                var lineText = line.Text.Trim();
+                                if (!string.IsNullOrEmpty(lineText))
+                                {
+                                    combinedTexts.Add(VideoSpeakerHelper.FormatPrefixedLine(lineText, line.Speaker, speakerNames));
+                                }
+                            }
+                        }
+                        else if (!string.IsNullOrWhiteSpace(clipDoc.Transcript))
                         {
                             combinedTexts.Add(clipDoc.Transcript.Trim());
                         }
@@ -155,18 +175,26 @@ public sealed class VideoPackageBuilder : IVideoPackageBuilder
                                 Math.Round(offset + line.Start, 3),
                                 Math.Round(offset + line.End, 3),
                                 line.Text,
-                                line.Words));
+                                line.Words,
+                                line.Speaker));
                         }
 
                         offset += clip.DurationSeconds ?? clipDoc.Duration ?? 0;
                     }
 
+                    var allSpeakers = combinedSegments
+                        .Select(s => s.Speaker)
+                        .Where(s => !string.IsNullOrWhiteSpace(s))
+                        .Select(s => s!)
+                        .Distinct()
+                        .ToList();
                     transcript = new TranscriptDocumentDto(
                         project.TranscriptPath,
                         clipTranscripts.Values.Select(d => d.Language).FirstOrDefault(l => !string.IsNullOrWhiteSpace(l)),
                         Math.Round(offset, 3),
                         string.Join(" ", combinedTexts),
-                        combinedSegments);
+                        combinedSegments,
+                        allSpeakers.Count > 0 ? allSpeakers : null);
                 }
             }
         }
@@ -186,7 +214,7 @@ public sealed class VideoPackageBuilder : IVideoPackageBuilder
                         var text = line.Text.Trim();
                         if (!string.IsNullOrEmpty(text))
                         {
-                            orderedTexts.Add(text);
+                            orderedTexts.Add(VideoSpeakerHelper.FormatPrefixedLine(text, line.Speaker, speakerNames));
                         }
                         var offsetStart = Math.Max(0, line.Start - seg.SourceStart);
                         var offsetEnd = Math.Min(segDur, line.End - seg.SourceStart);
@@ -195,19 +223,27 @@ public sealed class VideoPackageBuilder : IVideoPackageBuilder
                             Math.Round(timelineCursor + offsetStart, 3),
                             Math.Round(timelineCursor + Math.Max(offsetStart, offsetEnd), 3),
                             line.Text,
-                            line.Words));
+                            line.Words,
+                            line.Speaker));
                     }
                 }
 
                 timelineCursor += segDur;
             }
 
+            var slicedSpeakers = orderedSegments
+                .Select(s => s.Speaker)
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .Select(s => s!)
+                .Distinct()
+                .ToList();
             transcript = new TranscriptDocumentDto(
                 transcript.FilePath,
                 transcript.Language,
                 Math.Round(timelineCursor, 3),
                 string.Join(" ", orderedTexts),
-                orderedSegments);
+                orderedSegments,
+                slicedSpeakers.Count > 0 ? slicedSpeakers : null);
         }
 
         var referencedAssetIds = edl?.Overlays

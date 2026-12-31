@@ -78,6 +78,7 @@ public sealed class GetVideoStateTool : AgentToolBase<GetVideoStateArgs, object>
 
         var silences = JsonSerializer.Deserialize<List<SilenceIntervalDto>>(project.SilenceIntervalsJson, JsonOptions) ?? [];
         var transcript = await _packageBuilder.LoadTranscriptAsync(project, context.CancellationToken);
+        var speakerNames = project.GetSpeakerNames();
         var retakes = _edlBuilder.DetectRetakeClusters(transcript);
 
         var sourceClips = new List<object>();
@@ -102,7 +103,15 @@ public sealed class GetVideoStateTool : AgentToolBase<GetVideoStateArgs, object>
                 height = clip.Height,
                 retakeClusters = clipRetakes,
                 transcriptSegments = args.IncludeTranscriptSegments
-                    ? clipTranscript?.Segments.Select(s => new { s.Id, s.Start, s.End, s.Text }).ToList()
+                    ? clipTranscript?.Segments.Select(s => new
+                    {
+                        s.Id,
+                        s.Start,
+                        s.End,
+                        s.Text,
+                        s.Speaker,
+                        speakerName = VideoSpeakerHelper.ResolveDisplayName(s.Speaker, speakerNames)
+                    }).ToList()
                     : null
             });
         }
@@ -162,6 +171,7 @@ public sealed class GetVideoStateTool : AgentToolBase<GetVideoStateArgs, object>
             versions = versionsSummary,
             sourceClips,
             silenceIntervalCount = silences.Count,
+            speakerNames,
             retakeClusters = retakes,
             visualAssets = project.VisualAssets
                 .OrderBy(a => a.CreatedAt)
@@ -192,7 +202,15 @@ public sealed class GetVideoStateTool : AgentToolBase<GetVideoStateArgs, object>
                 ? captionCues.Select(c => new { c.Index, c.Start, c.End, c.Text, c.IsOverridden, c.IsHidden }).ToList()
                 : null,
             transcriptSegments = args.IncludeTranscriptSegments
-                ? transcript?.Segments.Select(s => new { s.Id, s.Start, s.End, s.Text }).ToList()
+                ? transcript?.Segments.Select(s => new
+                {
+                    s.Id,
+                    s.Start,
+                    s.End,
+                    s.Text,
+                    s.Speaker,
+                    speakerName = VideoSpeakerHelper.ResolveDisplayName(s.Speaker, speakerNames)
+                }).ToList()
                 : null
         };
     }

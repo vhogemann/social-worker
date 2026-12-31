@@ -106,6 +106,8 @@ export interface EdlPreviewPlayerProps {
   seekTimelineSeconds?: { time: number; seq: number } | null;
   onTimelineTimeChange?: (timelineTimeSeconds: number) => void;
   studioMode?: boolean;
+  mobileMode?: boolean;
+  compactMobile?: boolean;
 }
 
 const PLAYBACK_SPEEDS = [1, 1.25, 1.5, 2] as const;
@@ -124,6 +126,8 @@ export const EdlPreviewPlayer: React.FC<EdlPreviewPlayerProps> = ({
   seekTimelineSeconds,
   onTimelineTimeChange,
   studioMode = false,
+  mobileMode = false,
+  compactMobile = false,
 }) => {
   const outputVideoRef = useRef<HTMLVideoElement>(null);
   const clipVideoRefs = useRef<Map<string, HTMLVideoElement>>(new Map());
@@ -573,19 +577,22 @@ export const EdlPreviewPlayer: React.FC<EdlPreviewPlayerProps> = ({
     >
       <Box
         data-testid="preview-stage"
+        onClick={mobileMode && hasAnyVideo ? handleTogglePlay : undefined}
         sx={
           studioMode
             ? {
                 flex: 1,
                 minHeight: 0,
                 width: "100%",
-                p: 1.5,
+                p: mobileMode ? (compactMobile ? 0.5 : 0.75) : 1.5,
                 bgcolor: "#09090b",
                 containerType: "size",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
                 overflow: "hidden",
+                position: "relative",
+                cursor: mobileMode && hasAnyVideo ? "pointer" : undefined,
               }
             : {
                 width: "100%",
@@ -839,6 +846,37 @@ export const EdlPreviewPlayer: React.FC<EdlPreviewPlayerProps> = ({
               </div>
             );
           })()}
+
+          {mobileMode && hasAnyVideo && !playing && (
+            <Box
+              data-testid="mobile-preview-play-indicator"
+              sx={{
+                position: "absolute",
+                inset: 0,
+                zIndex: 12,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                pointerEvents: "none",
+              }}
+            >
+              <Box
+                sx={{
+                  width: 48,
+                  height: 48,
+                  borderRadius: "50%",
+                  bgcolor: "rgba(9, 9, 11, 0.58)",
+                  color: "#fff",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  border: "1px solid rgba(255, 255, 255, 0.25)",
+                }}
+              >
+                <PlayArrowRoundedIcon fontSize="large" />
+              </Box>
+            </Box>
+          )}
         </Box>
       </Box>
 
@@ -846,8 +884,8 @@ export const EdlPreviewPlayer: React.FC<EdlPreviewPlayerProps> = ({
         sx={
           studioMode
             ? {
-                px: 1.5,
-                py: 0.75,
+                px: mobileMode ? 0.75 : 1.5,
+                py: mobileMode ? 0.25 : 0.75,
                 flexShrink: 0,
                 bgcolor: "background.paper",
                 borderTop: 1,
@@ -856,14 +894,15 @@ export const EdlPreviewPlayer: React.FC<EdlPreviewPlayerProps> = ({
             : { p: 1.5 }
         }
       >
-        <Stack direction="row" spacing={1.25} alignItems="center">
+        <Stack direction="row" spacing={mobileMode ? 0.5 : 1.25} alignItems="center">
           <IconButton
-            size={studioMode ? "small" : "medium"}
+            size={studioMode && !mobileMode ? "small" : "medium"}
             onClick={handleTogglePlay}
             disabled={!hasAnyVideo}
             color="primary"
             aria-label={playing ? "Pause" : "Play"}
             data-testid="preview-play-btn"
+            sx={mobileMode ? { minWidth: 44, minHeight: 44 } : undefined}
           >
             {playing ? <PauseRoundedIcon /> : <PlayArrowRoundedIcon />}
           </IconButton>
@@ -877,10 +916,13 @@ export const EdlPreviewPlayer: React.FC<EdlPreviewPlayerProps> = ({
             onChange={handleScrub}
             disabled={!hasAnyVideo || totalDuration <= 0}
             aria-label="Timeline position"
-            sx={{ flex: 1 }}
+            sx={{ flex: 1, minWidth: 48 }}
           />
 
-          <Typography variant="caption" sx={{ fontFamily: "monospace", whiteSpace: "nowrap" }}>
+          <Typography
+            variant="caption"
+            sx={{ fontFamily: "monospace", whiteSpace: "nowrap", fontSize: mobileMode ? 11 : undefined }}
+          >
             {formatTimecode(timelineTime)} / {formatTimecode(totalDuration)}
           </Typography>
 
@@ -893,7 +935,13 @@ export const EdlPreviewPlayer: React.FC<EdlPreviewPlayerProps> = ({
               setPlaybackRate(PLAYBACK_SPEEDS[(idx + 1) % PLAYBACK_SPEEDS.length]);
             }}
             data-testid="preview-speed-btn"
-            sx={{ minWidth: 46, px: 0.75, fontFamily: "monospace" }}
+            sx={{
+              minWidth: mobileMode ? 44 : 46,
+              minHeight: mobileMode ? 36 : undefined,
+              px: mobileMode ? 0.5 : 0.75,
+              fontFamily: "monospace",
+              fontSize: mobileMode ? 11 : undefined,
+            }}
           >
             {playbackRate}x
           </Button>
@@ -904,11 +952,12 @@ export const EdlPreviewPlayer: React.FC<EdlPreviewPlayerProps> = ({
             disabled={!hasAnyVideo}
             aria-label={muted ? "Unmute" : "Mute"}
             data-testid="preview-mute-btn"
+            sx={mobileMode ? { minWidth: 44, minHeight: 44 } : undefined}
           >
             {muted ? <VolumeOffOutlinedIcon fontSize="small" /> : <VolumeUpOutlinedIcon fontSize="small" />}
           </IconButton>
 
-          {studioMode && (
+          {studioMode && !mobileMode && (
             <Chip
               size="small"
               label={`${formatTimecode(targetDurationSeconds)} (${targetDelta >= 0 ? "+" : ""}${targetDelta}s)`}
@@ -932,11 +981,11 @@ export const EdlPreviewPlayer: React.FC<EdlPreviewPlayerProps> = ({
                 setMode(val);
               }}
             >
-              <ToggleButton value="edl" sx={{ py: 0.25, px: 1, fontSize: 12 }}>
+              <ToggleButton value="edl" sx={{ py: 0.25, px: mobileMode ? 0.75 : 1, fontSize: mobileMode ? 11 : 12 }}>
                 EDL
               </ToggleButton>
-              <ToggleButton value="output" sx={{ py: 0.25, px: 1, fontSize: 12 }}>
-                Output
+              <ToggleButton value="output" sx={{ py: 0.25, px: mobileMode ? 0.75 : 1, fontSize: mobileMode ? 11 : 12 }}>
+                {mobileMode ? "Out" : "Output"}
               </ToggleButton>
             </ToggleButtonGroup>
           )}

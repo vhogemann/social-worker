@@ -48,6 +48,8 @@ Status: `Active`
 8. AI Video Editing Studio & Shared Platform Libraries (Decoupled VideoApi + FFmpeg/NVENC Sidecar + Android PWA + Multi-Version Renders & Vertical Shorts Spin-Offs + Workflow Source): [planning/VIDEO_EDITING_STUDIO.md](planning/VIDEO_EDITING_STUDIO.md)
 9. HyperFrames Animated Motion Overlays (`motion-engine` sidecar, transparent VP9 WebM overlays, curated GSAP presets, synced browser preview): [planning/HYPERFRAMES_MOTION_OVERLAYS.md](planning/HYPERFRAMES_MOTION_OVERLAYS.md)
 10. Video Studio UI Overhaul (full-bleed NLE studio layout on `/videos/:id`, 3-zone top bar, 6-drawer left rail, fluid container-query preview stage, tabbed `AI Producer | Inspector` right pane, docked resizable timeline, local undo/redo, keyboard shortcuts): [planning/VIDEO_STUDIO_UI_OVERHAUL.md](planning/VIDEO_STUDIO_UI_OVERHAUL.md)
+11. Speaker Diarization (`sherpa-onnx` default + optional `pyannote`, word-level speaker turn alignment, dynamic speaker renaming in Video Studio, and optional YouTube audio diarization): [planning/SPEAKER_DIARIZATION.md](planning/SPEAKER_DIARIZATION.md)
+12. Mobile Video Studio (dedicated touch-native `/videos/:id` mobile editor, shared `useVideoStudioController`, center-playhead touch timeline, contextual selection bar, 1-tap transcript cutting, bottom sheets, and full-screen mobile dialogs): [planning/MOBILE_VIDEO_STUDIO.md](planning/MOBILE_VIDEO_STUDIO.md)
 
 Definition of done for this phase:
 
@@ -115,6 +117,8 @@ These should remain first-class and be kept current:
 | [planning/VIDEO_EDITING_STUDIO.md](planning/VIDEO_EDITING_STUDIO.md) | Decoupled AI Video Editing Studio (`SocialWorker.VideoApi` multi-version renders/Shorts, `video-engine`, shared .NET libs, Android PWA, and version-filtered `VideoStudio` workflow source) |
 | [planning/HYPERFRAMES_MOTION_OVERLAYS.md](planning/HYPERFRAMES_MOTION_OVERLAYS.md) | HyperFrames animated overlay generator (`motion-engine` sidecar on `:8106`, transparent VP9 WebM compositing in `video-engine`, curated GSAP presets, agent/MCP tools, and synced `<video>` preview) |
 | [planning/VIDEO_STUDIO_UI_OVERHAUL.md](planning/VIDEO_STUDIO_UI_OVERHAUL.md) | Full-bleed NLE Video Studio UI overhaul (`/videos/:id` layout, 3-zone top bar, left icon rail + 6 drawers, fluid preview stage, right `AI Producer | Inspector` pane, docked timeline, undo/redo, and shortcuts) |
+| [planning/SPEAKER_DIARIZATION.md](planning/SPEAKER_DIARIZATION.md) | Pluggable speaker diarization (`sherpa-onnx` default, optional `pyannote`), speaker badges/rename UI, AI editing awareness, and optional YouTube audio diarization |
+| [planning/MOBILE_VIDEO_STUDIO.md](planning/MOBILE_VIDEO_STUDIO.md) | Dedicated touch-native Mobile Video Studio (`VideoStudioMobile`), shared `useVideoStudioController`, center-playhead touch timeline, 1-tap transcript cutting, bottom sheets, and desktop/mobile switcher |
 
 
 

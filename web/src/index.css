@@ -130,3 +130,14 @@ body {
     background: var(--studio-scroll-track);
   }
 }
+
+.mobile-timeline-strip {
+  touch-action: pan-x;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.mobile-timeline-strip::-webkit-scrollbar {
+  display: none;
+}

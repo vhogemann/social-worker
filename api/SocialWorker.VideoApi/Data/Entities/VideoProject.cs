@@ -42,6 +42,7 @@ public class VideoProject
     public string? CurrentEdlJson { get; private set; }
     public int CurrentEdlRevision { get; private set; }
     public string TagsJson { get; private set; } = "[]";
+    public string SpeakerNamesJson { get; private set; } = "{}";
     public string AgentMessagesJson { get; private set; } = "[]";
     public string PendingQuestionsJson { get; private set; } = "[]";
     public DateTime CreatedAt { get; private set; }
@@ -98,6 +99,7 @@ public class VideoProject
             SilenceIntervalsJson = "[]",
             WaveformPeaksJson = "[]",
             TagsJson = SerializeTags(tags),
+            SpeakerNamesJson = "{}",
             AgentMessagesJson = "[]",
             PendingQuestionsJson = "[]",
             CreatedAt = now,
@@ -376,6 +378,50 @@ public class VideoProject
         {
             return [];
         }
+    }
+
+    public Dictionary<string, string> GetSpeakerNames()
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<Dictionary<string, string>>(SpeakerNamesJson) ?? [];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    public void UpdateSpeakerNames(IDictionary<string, string>? speakerNames)
+    {
+        var normalized = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (speakerNames is not null)
+        {
+            foreach (var (rawKey, rawValue) in speakerNames)
+            {
+                var key = rawKey?.Trim();
+                var value = rawValue?.Trim();
+                if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(value))
+                {
+                    continue;
+                }
+
+                if (key.Length > 40)
+                {
+                    key = key[..40];
+                }
+
+                if (value.Length > 80)
+                {
+                    value = value[..80];
+                }
+
+                normalized[key] = value;
+            }
+        }
+
+        SpeakerNamesJson = JsonSerializer.Serialize(normalized);
+        UpdatedAt = DateTime.UtcNow;
     }
 
     public IReadOnlyList<VideoAgentMessage> GetAgentMessages()
